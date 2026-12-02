@@ -137,6 +137,70 @@ def search(
     console.print(f"stage ms: {result.stage_ms}")
 
 
+def print_answer_events(events) -> dict | None:
+    """Stream (event, data) pairs from RAG or agent mode to the terminal."""
+    done = None
+    for event, data in events:
+        if event == "stage":
+            console.print(f"[dim]… {data['stage']}[/dim]")
+        elif event == "tool":
+            console.print(f"[cyan]  {data['summary']}[/cyan] [dim]({data['ms']} ms)[/dim]")
+        elif event == "token":
+            console.out(data["text"], end="", highlight=False)
+        elif event == "error":
+            console.print(f"\n[red]{data['message']}[/red]")
+        elif event == "done":
+            done = data
+            console.print()
+    return done
+
+
+@app.command("ask")
+def ask(
+    repo: str = typer.Argument(..., help="Repo id, owner/name or URL."),
+    question: str = typer.Argument(...),
+    mode: str = typer.Option("rag", help="rag | agent"),
+    strategy: str = typer.Option("hybrid_rerank", help="Retrieval strategy for rag mode."),
+    show_sources: bool = typer.Option(False, "--show-sources", help="List retrieved chunks."),
+) -> None:
+    """Ask a question and stream the answer with validated citations."""
+    from repolens.generation.answerer import answer_rag
+
+    row = resolve_repo(repo)
+    if mode == "agent":
+        from repolens.agent.runner import run_agent
+
+        events = run_agent(row, question)
+    else:
+        events = answer_rag(row, question, strategy)
+
+    sources: list[dict] = []
+
+    def tap(stream):
+        for event, data in stream:
+            if event == "sources":
+                sources.extend(data["chunks"])
+            yield event, data
+
+    done = print_answer_events(tap(events))
+    if done is None:
+        raise typer.Exit(1)
+    if show_sources and sources:
+        table = Table("#", "location", "symbol", "score", "ranks")
+        for i, c in enumerate(sources, start=1):
+            table.add_row(str(i), f"{c['path']}:{c['start_line']}-{c['end_line']}", c["symbol"],
+                          f"{c['score']:.3f}", str(c["ranks"]))  # fmt: skip
+        console.print(table)
+    console.print("[bold]Citations[/bold]")
+    for c in done["citations"]:
+        mark = "[green]✓[/green]" if c["valid"] else f"[red]✗ {c['reason']}[/red]"
+        console.print(f"  {mark} {c['path']}:{c['start_line']}-{c['end_line']}")
+    console.print(
+        f"[dim]{done['status']} · ${done['cost_usd']:.4f} · {done['total_ms']} ms · "
+        f"model {done['model']} · stages {done['stage_ms']}[/dim]"
+    )
+
+
 @app.command("worker")
 def worker(verbose: bool = typer.Option(False, "--verbose", "-v")) -> None:
     """Run the background indexing worker."""

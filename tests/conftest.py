@@ -97,3 +97,22 @@ def fake_github(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr(pipeline, "temporary_clone", fake_clone)
     monkeypatch.setattr(pipeline, "fetch_metadata", lambda ref: None)
     monkeypatch.setattr(pipeline, "resolve_commit", lambda ref, sha=None: sha or SAMPLE_SHA)
+
+
+@pytest.fixture
+def sample_repo(db: str, fake_github):
+    """The sample repo, indexed with both chunkers."""
+    from repolens.ingest import pipeline
+
+    return pipeline.index_repository("acme/sample", chunkers=["ast", "fixed"])
+
+
+@pytest.fixture
+def fake_llm():
+    from repolens.generation.llm import set_llm
+    from tests.fakes import FakeLLM
+
+    llm = FakeLLM()
+    set_llm(llm)
+    yield llm
+    set_llm(None)
