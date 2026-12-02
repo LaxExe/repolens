@@ -553,11 +553,12 @@ class Strategy:
     use_keyword: bool
     use_rerank: bool
 
+
 STRATEGIES = {
-    "baseline":      Strategy("baseline",      "fixed", True, False, False),
-    "ast":           Strategy("ast",           "ast",   True, False, False),
-    "hybrid":        Strategy("hybrid",        "ast",   True, True,  False),
-    "hybrid_rerank": Strategy("hybrid_rerank", "ast",   True, True,  True),
+    "baseline": Strategy("baseline", "fixed", True, False, False),
+    "ast": Strategy("ast", "ast", True, False, False),
+    "hybrid": Strategy("hybrid", "ast", True, True, False),
+    "hybrid_rerank": Strategy("hybrid_rerank", "ast", True, True, True),
 }
 ```
 
@@ -690,10 +691,10 @@ Write the questions by reading the code. You may draft candidates with an LLM, b
 
 ```python
 class Judgement(BaseModel):
-    correctness: int      # 1-5 against the reference answer
-    groundedness: int     # 1-5: are claims supported by the cited code?
-    completeness: int     # 1-5
-    verdict: Literal["pass", "fail"]   # pass = correctness >= 4 and groundedness >= 4
+    correctness: int  # 1-5 against the reference answer
+    groundedness: int  # 1-5: are claims supported by the cited code?
+    completeness: int  # 1-5
+    verdict: Literal["pass", "fail"]  # pass = correctness >= 4 and groundedness >= 4
     rationale: str
 ```
 
@@ -803,7 +804,7 @@ with client.beta.messages.stream(
     fallbacks="default",
     output_config={"effort": settings.llm_effort_rag},
     system=[{"type": "text", "text": RAG_SYSTEM, "cache_control": {"type": "ephemeral"}}],
-    messages=[{"role": "user", "content": user_prompt}],   # repo map + <chunk>s + question
+    messages=[{"role": "user", "content": user_prompt}],  # repo map + <chunk>s + question
 ) as stream:
     for text in stream.text_stream:
         yield TextDelta(text)
@@ -821,9 +822,9 @@ response = client.beta.messages.create(
     betas=["server-side-fallback-2026-07-01"],
     fallbacks="default",
     output_config={"effort": settings.llm_effort_agent},
-    cache_control={"type": "ephemeral"},          # automatic caching of the growing prefix
-    system=AGENT_SYSTEM_WITH_REPO_MAP,            # stable per repo: identical bytes every step
-    tools=TOOLS,                                  # deterministic order, strict schemas
+    cache_control={"type": "ephemeral"},  # automatic caching of the growing prefix
+    system=AGENT_SYSTEM_WITH_REPO_MAP,  # stable per repo: identical bytes every step
+    tools=TOOLS,  # deterministic order, strict schemas
     messages=messages,
 )
 ```
