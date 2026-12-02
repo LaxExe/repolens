@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}{{ repo.slug }} · RepoLens{% endblock %}
+{% block content %}
+<section class="repo-header" id="repo" data-repo-id="{{ repo.id }}" data-status="{{ repo.status }}" data-slug="{{ repo.slug }}" data-sha="{{ repo.commit_sha }}">
+  <h1>{{ repo.slug }}</h1>
+  <p class="muted">
+    commit <a href="{{ repo.github_url }}" rel="noopener" target="_blank"><code>{{ repo.short_sha }}</code></a>
+    {% if repo.file_count %}· {{ repo.file_count }} files · {{ repo.chunk_count }} chunks{% endif %}
+  </p>
+  {% if repo.description %}<p>{{ repo.description }}</p>{% endif %}
+</section>
+
+<section id="indexing" class="panel" {% if repo.status == "ready" %}hidden{% endif %}>
+  <h2>Indexing</h2>
+  <p id="index-stage" class="muted">{% if repo.status == "failed" %}Indexing failed.{% else %}Waiting for a worker…{% endif %}</p>
+  <progress id="index-progress" max="1" value="0"></progress>
+  <p id="index-error" class="error" role="alert" {% if not repo.error %}hidden{% endif %}>{{ repo.error or "" }}</p>
+</section>
+
+<section id="chat" class="panel" {% if repo.status != "ready" %}hidden{% endif %}>
+  <form id="ask-form" class="ask-form">
+    <div class="mode" role="radiogroup" aria-label="Answer mode">
+      <label><input type="radio" name="mode" value="rag" checked> RAG <span class="muted small">fast</span></label>
+      <label><input type="radio" name="mode" value="agent"> Agent <span class="muted small">explores the code, slower</span></label>
+    </div>
+    <textarea id="question" name="question" rows="3" maxlength="1000" required
+              placeholder="Ask about this codebase…"></textarea>
+    <details class="advanced">
+      <summary>Advanced</summary>
+      <label>Retrieval strategy (RAG mode)
+        <select id="strategy" name="strategy">
+          {% for s in strategies %}<option value="{{ s }}" {% if s == default_strategy %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </label>
+    </details>
+    <div class="row">
+      <button type="submit" id="ask-button">Ask</button>
+      <span id="ask-status" class="muted" aria-live="polite"></span>
+    </div>
+  </form>
+  <div class="examples">
+    {% for q in questions %}<button type="button" class="chip" data-example-question="{{ q }}">{{ q }}</button>{% endfor %}
+  </div>
+
+  <ol id="steps" class="steps" hidden></ol>
+  <article id="answer" class="answer" hidden><pre id="answer-stream"></pre></article>
+  <p id="answer-meta" class="muted small" hidden></p>
+  <details id="sources" class="sources" hidden>
+    <summary>Sources</summary>
+    <ol id="sources-list"></ol>
+  </details>
+</section>
+{% endblock %}

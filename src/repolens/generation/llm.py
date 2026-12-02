@@ -128,14 +128,20 @@ def _wrap_error(exc: Exception) -> LLMError:
     if isinstance(exc, anthropic.RateLimitError):
         return LLMError("The AI service is rate limiting requests; try again shortly.", True)
     if isinstance(exc, anthropic.AuthenticationError):
-        return LLMError("Anthropic credentials are missing or invalid (ANTHROPIC_API_KEY).")
+        return LLMError(MISSING_CREDENTIALS)
     if isinstance(exc, anthropic.APIStatusError):
         return LLMError(
             f"AI service error ({exc.status_code}): {exc.message}", exc.status_code >= 500
         )
     if isinstance(exc, anthropic.APIConnectionError):
         return LLMError("Could not reach the AI service.", True)
+    if isinstance(exc, TypeError) and "authentication" in str(exc).lower():
+        # The SDK raises TypeError before sending when no credentials are configured at all.
+        return LLMError(MISSING_CREDENTIALS)
     return LLMError(str(exc))
+
+
+MISSING_CREDENTIALS = "Anthropic credentials are missing or invalid (ANTHROPIC_API_KEY)."
 
 
 class AnthropicLLM:
@@ -160,6 +166,10 @@ class AnthropicLLM:
                     yield TextDelta(text)
                 final = stream.get_final_message()
         except anthropic.APIError as exc:
+            raise _wrap_error(exc) from exc
+        except TypeError as exc:
+            if "authentication" not in str(exc).lower():
+                raise
             raise _wrap_error(exc) from exc
         yield Completed(_response_from(final))
 
@@ -191,6 +201,10 @@ class AnthropicLLM:
             )
         except anthropic.APIError as exc:
             raise _wrap_error(exc) from exc
+        except TypeError as exc:
+            if "authentication" not in str(exc).lower():
+                raise
+            raise _wrap_error(exc) from exc
         return _response_from(message)
 
     def parse(self, system: str, user: str, output_format: type[T], model: str) -> tuple[T, Usage]:
@@ -204,6 +218,10 @@ class AnthropicLLM:
                 output_format=output_format,
             )
         except anthropic.APIError as exc:
+            raise _wrap_error(exc) from exc
+        except TypeError as exc:
+            if "authentication" not in str(exc).lower():
+                raise
             raise _wrap_error(exc) from exc
         if result.stop_reason == "refusal" or result.parsed_output is None:
             raise LLMError("The judge model did not return a structured verdict.")

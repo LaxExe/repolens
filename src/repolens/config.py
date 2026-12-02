@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     rate_limit_index_per_hour: int = 5
     daily_budget_usd: float = 5.00
     trust_proxy: bool = False
+    # Salt for hashing client IPs in logs and rate limits. Empty = random per process.
+    ip_hash_salt: str = ""
 
 
 @lru_cache

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <h1>Ask any public GitHub repository a question.</h1>
+  <p class="lead">RepoLens indexes the code at a fixed commit, finds the relevant functions, and answers with citations to the exact lines.</p>
+  <form id="repo-form" class="repo-form" autocomplete="off">
+    <input id="repo-url" name="url" type="url" required maxlength="300"
+           placeholder="https://github.com/owner/repo" aria-label="GitHub repository URL">
+    <button type="submit">Open</button>
+  </form>
+  <p id="repo-error" class="error" role="alert" hidden></p>
+  <div class="examples">
+    <span>Try:</span>
+    {% for url in examples %}
+      <button type="button" class="chip" data-example-url="{{ url }}">{{ url.removeprefix("https://github.com/") }}</button>
+    {% endfor %}
+  </div>
+</section>
+
+<section>
+  <h2>Recently indexed</h2>
+  {% if repos %}
+  <ul class="repo-list">
+    {% for r in repos %}
+    <li>
+      <a href="/repos/{{ r.id }}"><strong>{{ r.slug }}</strong></a>
+      <code>{{ r.short_sha }}</code>
+      <span class="muted">{{ r.file_count }} files · {{ r.chunk_count }} chunks</span>
+      {% if r.description %}<p class="muted small">{{ r.description }}</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Nothing indexed yet. Paste a URL above to start.</p>
+  {% endif %}
+</section>
+{% endblock %}

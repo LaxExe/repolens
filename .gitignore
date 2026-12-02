@@ -11,3 +11,4 @@ build/
 evals/results/*
 !evals/results/.gitkeep
 .DS_Store
+.claude/
