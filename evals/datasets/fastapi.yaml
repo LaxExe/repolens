@@ -1,0 +1,268 @@
+# FastAPI eval questions. Expected locations were checked against the pinned commit.
+repo: https://github.com/fastapi/fastapi
+commit: 0f7b6fd38a70f53680cc4b78123873c41c6ae04a
+questions:
+  - id: fastapi-001
+    question: Where does FastAPI resolve the dependencies declared with Depends for a request?
+    category: locate
+    expected:
+      - path: fastapi/dependencies/utils.py
+        symbol: solve_dependencies
+    reference_answer: >
+      solve_dependencies in fastapi/dependencies/utils.py walks the Dependant's sub-dependencies
+      recursively, applies dependency_overrides, reuses cached results when use_cache is set,
+      runs generator dependencies through _solve_generator and sync callables in a threadpool,
+      then extracts path, query, header, cookie and body parameters and returns a
+      SolvedDependency with values and errors.
+
+  - id: fastapi-002
+    question: How are dependency results cached so the same dependency isn't called twice in one request?
+    category: explain
+    expected:
+      - path: fastapi/dependencies/utils.py
+        symbol: solve_dependencies
+    reference_answer: >
+      solve_dependencies keeps a dependency_cache dict keyed by the dependency's cache key
+      (callable plus security scopes). If a sub-dependant has use_cache=True and its key is
+      already in the cache, the cached value is reused; otherwise it is computed and stored.
+      Passing use_cache=False to Depends forces a fresh call.
+
+  - id: fastapi-003
+    question: Trace what happens when a request hits a path operation, from reading the body to returning the response.
+    category: flow
+    expected:
+      - path: fastapi/routing.py
+        symbol: get_request_handler
+      - path: fastapi/dependencies/utils.py
+        symbol: solve_dependencies
+      - path: fastapi/routing.py
+        symbol: serialize_response
+    reference_answer: >
+      APIRoute builds its ASGI app with get_request_handler. The inner app reads the body (a
+      form, or JSON when the content type is JSON), turning decode errors into a
+      RequestValidationError and other parse errors into a 400. It calls solve_dependencies
+      to get parameter values and errors, raises RequestValidationError if there are errors,
+      calls the endpoint with run_endpoint_function (directly if async, in a threadpool if
+      sync), and if the result isn't already a Response, validates and serializes it with
+      serialize_response against the response model before wrapping it in the response class
+      with background tasks and the status code.
+
+  - id: fastapi-004
+    question: What does FastAPI return when request validation fails?
+    category: locate
+    expected:
+      - path: fastapi/exception_handlers.py
+        symbol: request_validation_exception_handler
+    reference_answer: >
+      request_validation_exception_handler returns a JSONResponse with status 422 and a body
+      of {"detail": jsonable_encoder(exc.errors())}.
+
+  - id: fastapi-005
+    question: How does FastAPI convert an HTTPException into a response?
+    category: explain
+    expected:
+      - path: fastapi/exception_handlers.py
+        symbol: http_exception_handler
+    reference_answer: >
+      http_exception_handler takes the exception's headers; if the status code doesn't allow
+      a body (such as 204 or 304) it returns a bare Response with that status, otherwise a
+      JSONResponse of {"detail": exc.detail} with the status code and headers.
+
+  - id: fastapi-006
+    question: How does jsonable_encoder handle Pydantic models, dataclasses and enums?
+    category: explain
+    expected:
+      - path: fastapi/encoders.py
+        symbol: jsonable_encoder
+    reference_answer: >
+      jsonable_encoder first applies any custom_encoder for the object's type. Pydantic
+      models are dumped with model_dump (honouring include/exclude/by_alias and the exclude_*
+      flags) and the result is encoded recursively. Dataclasses go through dataclasses.asdict
+      and are encoded recursively, enums become their value, PurePath becomes a string,
+      primitives pass through, dicts/lists/sets/tuples/generators are encoded element by
+      element, other types use ENCODERS_BY_TYPE, and as a last resort it tries dict(obj) then
+      vars(obj).
+
+  - id: fastapi-007
+    question: Where is the response returned by an endpoint validated against response_model?
+    category: locate
+    expected:
+      - path: fastapi/routing.py
+        symbol: serialize_response
+    reference_answer: >
+      serialize_response in fastapi/routing.py validates the content with the response
+      field (in a threadpool for sync endpoints), raises ResponseValidationError on errors,
+      and serializes with include/exclude/by_alias/exclude_unset settings. With no response
+      field it just calls jsonable_encoder.
+
+  - id: fastapi-008
+    question: How are sync (def) endpoints run without blocking the event loop?
+    category: explain
+    expected:
+      - path: fastapi/routing.py
+        symbol: run_endpoint_function
+    reference_answer: >
+      run_endpoint_function awaits the endpoint directly when it is a coroutine function;
+      otherwise it calls it with run_in_threadpool (Starlette/anyio), so plain def endpoints
+      run in a worker thread.
+
+  - id: fastapi-009
+    question: How does FastAPI inspect an endpoint's signature to decide what is a path, query or body parameter?
+    category: flow
+    expected:
+      - path: fastapi/dependencies/utils.py
+        symbol: get_dependant
+      - path: fastapi/dependencies/utils.py
+        symbol: analyze_param
+    reference_answer: >
+      get_dependant reads the typed signature of the callable and calls analyze_param for
+      each parameter. analyze_param looks at Annotated metadata and defaults: Depends
+      creates a sub-dependant, special types like Request or BackgroundTasks are injected,
+      names in the path become path params, scalar types default to query params and
+      Pydantic models/complex types default to body params, unless an explicit Path, Query,
+      Header, Cookie, Body, Form or File is given. The result is added to the matching list
+      on the Dependant.
+
+  - id: fastapi-010
+    question: Where does FastAPI build the OpenAPI schema, and is it cached?
+    category: locate
+    expected:
+      - path: fastapi/applications.py
+        symbol: FastAPI.openapi
+      - path: fastapi/openapi/utils.py
+        symbol: get_openapi
+    reference_answer: >
+      FastAPI.openapi generates the schema with fastapi.openapi.utils.get_openapi the first
+      time (or when the routes have changed) and stores it in app.openapi_schema, returning
+      the cached value afterwards. get_openapi collects fields from the routes, generates
+      JSON schemas, and builds paths, components and security schemes.
+
+  - id: fastapi-011
+    question: Which routes serve the interactive docs pages and the OpenAPI JSON?
+    category: locate
+    expected:
+      - path: fastapi/applications.py
+        symbol: FastAPI.setup
+    reference_answer: >
+      FastAPI.setup adds a route at openapi_url returning app.openapi() as JSON, and when
+      docs_url and redoc_url are set it adds the Swagger UI page (plus the OAuth2 redirect
+      page) and the ReDoc page.
+
+  - id: fastapi-012
+    question: How does OAuth2PasswordBearer extract the token from a request?
+    category: explain
+    expected:
+      - path: fastapi/security/oauth2.py
+        symbol: OAuth2PasswordBearer
+    reference_answer: >
+      OAuth2PasswordBearer.__call__ reads the Authorization header and splits it into scheme
+      and param with get_authorization_scheme_param. If the header is missing or the scheme
+      isn't "bearer" it raises a 401 not-authenticated error (or returns None when
+      auto_error is False); otherwise it returns the token.
+
+  - id: fastapi-013
+    question: In what order is the middleware stack built?
+    category: explain
+    expected:
+      - path: fastapi/applications.py
+        symbol: FastAPI.build_middleware_stack
+    reference_answer: >
+      build_middleware_stack puts ServerErrorMiddleware outermost (using any 500/Exception
+      handler), then FastAPI's own telemetry and body-limit middleware, then the user's
+      middleware, then ExceptionMiddleware with the other exception handlers, then
+      AsyncExitStackMiddleware, and finally the router. The app is wrapped from the inside
+      out.
+
+  - id: fastapi-014
+    question: How are dependencies that use yield cleaned up after the response?
+    category: flow
+    expected:
+      - path: fastapi/dependencies/utils.py
+        symbol: _solve_generator
+      - path: fastapi/dependencies/utils.py
+        symbol: solve_dependencies
+    reference_answer: >
+      solve_dependencies sends generator dependencies to _solve_generator, which wraps them
+      as context managers (sync ones via contextmanager_in_threadpool) and enters them on an
+      AsyncExitStack stored in the request scope: the request-level stack, or the
+      function-level stack for scope="function". When the stack closes after the endpoint or
+      response, the code after yield runs.
+
+  - id: fastapi-015
+    question: How do you add background tasks and where are they defined?
+    category: locate
+    expected:
+      - path: fastapi/background.py
+        symbol: BackgroundTasks
+    reference_answer: >
+      fastapi.background.BackgroundTasks subclasses Starlette's BackgroundTasks and exposes
+      add_task(func, *args, **kwargs). If an endpoint declares a BackgroundTasks parameter,
+      solve_dependencies injects an instance, and get_request_handler passes it to the
+      response so the tasks run after the response is sent.
+
+  - id: fastapi-016
+    question: What happens when the request body isn't valid JSON?
+    category: explain
+    expected:
+      - path: fastapi/routing.py
+        symbol: get_request_handler
+    reference_answer: >
+      In get_request_handler's inner app, a json.JSONDecodeError while reading the body is
+      turned into a RequestValidationError with type "json_invalid", location
+      ("body", position) and message "JSON decode error". Other errors while parsing the body
+      become an HTTPException with status 400.
+
+  - id: fastapi-017
+    question: Where are the parameter classes like Query, Path and Body defined?
+    category: locate
+    expected:
+      - path: fastapi/params.py
+        symbol: Param
+      - path: fastapi/params.py
+        symbol: Body
+    reference_answer: >
+      fastapi/params.py defines Param (a Pydantic FieldInfo subclass) with Path, Query,
+      Header and Cookie subclasses, plus Body with Form and File, and Depends and Security.
+      The functions in param_functions.py create instances of these.
+
+  - id: fastapi-018
+    question: How does HTTP basic authentication parse the username and password?
+    category: explain
+    expected:
+      - path: fastapi/security/http.py
+        symbol: HTTPBasic
+    reference_answer: >
+      HTTPBasic.__call__ reads the Authorization header, checks the scheme is "basic",
+      base64-decodes the parameter and splits it on the first colon into username and
+      password, returning HTTPBasicCredentials. Missing or invalid credentials raise a 401
+      with a WWW-Authenticate header (or return None if auto_error is False).
+
+  - id: fastapi-019
+    question: Give an overview of how routes are registered from the decorator to the router.
+    category: overview
+    expected:
+      - path: fastapi/applications.py
+        symbol: FastAPI.api_route
+      - path: fastapi/routing.py
+        symbol: APIRoute
+    reference_answer: >
+      Decorators like app.get are thin wrappers that call the router's api_route/
+      add_api_route. The router creates an APIRoute, which on construction builds its
+      Dependant from the endpoint signature, works out the response model field and body
+      field, and builds the ASGI handler with get_request_handler. include_router copies
+      another router's routes with a prefix, tags and dependencies.
+
+  - id: fastapi-020
+    question: How does FastAPI handle request parameters coming from headers and cookies?
+    category: flow
+    expected:
+      - path: fastapi/dependencies/utils.py
+        symbol: request_params_to_args
+      - path: fastapi/dependencies/utils.py
+        symbol: solve_dependencies
+    reference_answer: >
+      solve_dependencies calls request_params_to_args separately for path params
+      (request.path_params), query params, headers and cookies. request_params_to_args looks
+      up each field by its alias (headers convert underscores to hyphens by default),
+      validates the value with the field, and collects values and errors, which are merged
+      into the solved values.

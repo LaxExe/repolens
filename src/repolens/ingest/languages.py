@@ -81,6 +81,9 @@ class AstSpec:
     # Variable declarations that are really functions: `const f = () => {}`.
     function_variables: frozenset[str] = field(default_factory=frozenset)
     function_values: frozenset[str] = field(default_factory=frozenset)
+    # Statements that assign a function to a name: `app.handle = function handle() {}`
+    # (classic CommonJS style, common in older JavaScript such as Express).
+    function_assignments: frozenset[str] = field(default_factory=frozenset)
 
 
 _JS = AstSpec(
@@ -90,6 +93,7 @@ _JS = AstSpec(
     wrappers=frozenset({"export_statement"}),
     function_variables=frozenset({"lexical_declaration", "variable_declaration"}),
     function_values=frozenset({"arrow_function", "function_expression", "function"}),
+    function_assignments=frozenset({"expression_statement"}),
 )
 _TS = AstSpec(
     functions=_JS.functions
@@ -99,6 +103,7 @@ _TS = AstSpec(
     wrappers=_JS.wrappers,
     function_variables=_JS.function_variables,
     function_values=_JS.function_values,
+    function_assignments=_JS.function_assignments,
 )
 
 AST_LANGUAGES: dict[str, AstSpec] = {

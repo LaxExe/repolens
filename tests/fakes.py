@@ -55,6 +55,13 @@ class FakeLLM:
         self.rag_stop_reason = rag_stop_reason
         self.calls: list[dict[str, Any]] = []
         self.prompts: list[str] = []
+        self.judgement: dict[str, Any] = {
+            "correctness": 4,
+            "groundedness": 5,
+            "completeness": 3,
+            "verdict": "pass",
+            "rationale": "Matches the reference.",
+        }
 
     def stream_text(self, system: str, user: str, effort: str) -> Iterator[TextDelta | Completed]:
         self.prompts.append(user)
@@ -87,4 +94,6 @@ class FakeLLM:
         return self.script.pop(0)
 
     def parse(self, system, user, output_format, model):
-        raise NotImplementedError
+        """Judge calls: a passing verdict unless `judgement` was overridden."""
+        self.prompts.append(user)
+        return output_format(**self.judgement), Usage(input_tokens=100, output_tokens=20)

@@ -1,0 +1,271 @@
+# Express eval questions (JavaScript). Expected locations were checked against the pinned commit.
+# Express 5 moved routing into the separate `router` package, so these questions cover the
+# application, request, response and view code that lives in this repository.
+repo: https://github.com/expressjs/express
+commit: 43fca52d28a422c8be48fd489cbd4f2d6152bab6
+questions:
+  - id: express-001
+    question: What happens when an incoming request reaches an Express app?
+    category: flow
+    expected:
+      - path: lib/express.js
+        symbol: createApplication
+      - path: lib/application.js
+        symbol: app.handle
+    reference_answer: >
+      createApplication returns a function (req, res, next) that calls app.handle. app.handle
+      creates a final handler with finalhandler (or uses the given callback), sets the
+      X-Powered-By header if enabled, links req.res and res.req, swaps the prototypes of req
+      and res to the app's request/response objects so the Express helpers are available,
+      creates res.locals, and hands the request to this.router.handle.
+
+  - id: express-002
+    question: How does res.send decide the Content-Type and handle objects?
+    category: explain
+    expected:
+      - path: lib/response.js
+        symbol: res.send
+    reference_answer: >
+      res.send sets Content-Type to HTML for strings (or adds charset utf-8 to an existing
+      type), sends objects to res.json, uses application/octet-stream for buffers/typed
+      arrays with no type, and treats null as an empty body. It computes Content-Length,
+      generates an ETag with the app's "etag fn", returns 304 if the request is fresh,
+      strips body headers for 204/304 (and empties the body for 205), and skips the body
+      for HEAD requests.
+
+  - id: express-003
+    question: Where does Express check if a cached response is still fresh?
+    category: locate
+    expected:
+      - path: lib/request.js
+        lines: [469, 486]
+    reference_answer: >
+      The req.fresh getter in lib/request.js returns false unless the method is GET, HEAD or
+      QUERY and the status is 2xx or 304; then it uses the fresh module to compare the
+      request's If-None-Match / If-Modified-Since headers with the response's ETag and
+      Last-Modified. res.send uses it to answer 304.
+
+  - id: express-004
+    question: How does the trust proxy setting affect req.protocol and req.ip?
+    category: flow
+    expected:
+      - path: lib/utils.js
+        symbol: exports.compileTrust
+      - path: lib/request.js
+        lines: [297, 315]
+      - path: lib/request.js
+        lines: [340, 343]
+    reference_answer: >
+      app.set("trust proxy", val) compiles a "trust proxy fn" with compileTrust: true trusts
+      everything, a number trusts that many hops, a string is a comma-separated list of
+      addresses/subnets passed to proxyaddr.compile. req.protocol returns http/https from the
+      socket unless the remote address is trusted, in which case it uses the first value of
+      X-Forwarded-Proto. req.ip uses proxyaddr with the trust function to pick the client
+      address from X-Forwarded-For.
+
+  - id: express-005
+    question: Which settings does a new application start with?
+    category: locate
+    expected:
+      - path: lib/application.js
+        symbol: app.defaultConfiguration
+    reference_answer: >
+      app.defaultConfiguration enables x-powered-by, sets etag to "weak", env from NODE_ENV
+      (default development), query parser "simple", subdomain offset 2 and trust proxy
+      false. It sets up the mount handler that inherits settings and prototypes from a
+      parent app, creates app.locals, sets mountpath "/", the View class, the views
+      directory ("views"), the JSONP callback name, and enables the view cache in
+      production.
+
+  - id: express-006
+    question: What side effects happen when certain settings are changed with app.set?
+    category: explain
+    expected:
+      - path: lib/application.js
+        symbol: app.set
+    reference_answer: >
+      app.set with one argument returns the setting. Otherwise it stores the value and, for
+      "etag", "query parser" and "trust proxy", also compiles and stores the matching
+      function ("etag fn", "query parser fn", "trust proxy fn"). Setting trust proxy also
+      marks it as explicitly set so a mounted app no longer inherits its parent's value.
+
+  - id: express-007
+    question: How is a template rendered, and where are views cached?
+    category: flow
+    expected:
+      - path: lib/application.js
+        symbol: app.render
+      - path: lib/view.js
+        symbol: View
+      - path: lib/view.js
+        symbol: View.prototype.render
+    reference_answer: >
+      res.render calls app.render, which merges app.locals, res.locals and the options,
+      decides whether to cache (the "view cache" setting), and looks up the View in
+      app.cache. If missing it creates a View with the default engine, views root and
+      engines; the View constructor resolves the extension, loads the engine and finds the
+      file with lookup. A missing file produces a "Failed to lookup view" error. tryRender
+      then calls view.render, which calls the engine and makes its callback asynchronous.
+
+  - id: express-008
+    question: How does Express find a view file in multiple view directories?
+    category: explain
+    expected:
+      - path: lib/view.js
+        symbol: View.prototype.lookup
+      - path: lib/view.js
+        symbol: View.prototype.resolve
+    reference_answer: >
+      View.prototype.lookup goes through each root directory in order, resolves the name
+      against it, and calls resolve(dir, file), which tries "<name>.<ext>" and then
+      "<name>/index.<ext>" using tryStat, returning the first existing file.
+
+  - id: express-009
+    question: How are other Express apps mounted as sub-apps?
+    category: explain
+    expected:
+      - path: lib/application.js
+        symbol: app.use
+    reference_answer: >
+      app.use parses an optional path and flattens the middleware arguments. Plain functions
+      are added with router.use. For an Express app it sets mountpath and parent, adds a
+      mounted_app middleware that calls the sub-app's handle and restores req/res
+      prototypes to the parent's afterwards, and emits "mount" on the sub-app (which then
+      inherits settings and prototypes).
+
+  - id: express-010
+    question: Where does res.redirect build its response body?
+    category: locate
+    expected:
+      - path: lib/response.js
+        symbol: res.redirect
+    reference_answer: >
+      res.redirect defaults to status 302 (or takes status and URL), sets the Location
+      header through res.location, uses res.format to produce a plain-text or HTML body
+      ("Found. Redirecting to ...", with the URL HTML-escaped) or an empty body, sets
+      Content-Length and ends the response (without a body for HEAD).
+
+  - id: express-011
+    question: How does res.json serialize the body and protect against HTML injection?
+    category: explain
+    expected:
+      - path: lib/response.js
+        symbol: res.json
+      - path: lib/response.js
+        symbol: stringify
+    reference_answer: >
+      res.json reads the "json escape", "json replacer" and "json spaces" settings and calls
+      stringify, which uses JSON.stringify and, when escape is enabled, replaces <, > and &
+      with <, > and &. It sets Content-Type application/json if none is set
+      and calls res.send.
+
+  - id: express-012
+    question: How does app.listen start the HTTP server?
+    category: locate
+    expected:
+      - path: lib/application.js
+        symbol: app.listen
+    reference_answer: >
+      app.listen creates a Node http server with the app as its request handler, wraps a
+      trailing callback with once() and also registers it for the server's "error" event,
+      then calls server.listen with the given arguments and returns the server.
+
+  - id: express-013
+    question: Which query string parsers can be configured?
+    category: locate
+    expected:
+      - path: lib/utils.js
+        symbol: exports.compileQueryParser
+    reference_answer: >
+      compileQueryParser returns a custom function as is, Node's querystring.parse for true
+      or "simple", nothing for false (query parsing disabled), parseExtendedQueryString (the
+      qs module) for "extended", and throws TypeError for anything else.
+
+  - id: express-014
+    question: How is req.query computed?
+    category: locate
+    expected:
+      - path: lib/request.js
+        lines: [230, 241]
+    reference_answer: >
+      The req.query getter in lib/request.js gets the app's "query parser fn"; if there is
+      none it returns an empty object, otherwise it parses the query string from the URL
+      (via parseurl) with that function.
+
+  - id: express-015
+    question: How does content negotiation with res.format work?
+    category: explain
+    expected:
+      - path: lib/response.js
+        symbol: res.format
+    reference_answer: >
+      res.format takes an object keyed by MIME types or extensions, uses req.accepts to
+      pick the best match for the request's Accept header, sets Vary: Accept, and calls the
+      matching handler with that Content-Type. If nothing matches it calls the default
+      handler, or forwards a 406 Not Acceptable error to next.
+
+  - id: express-016
+    question: Where are cookies set on the response and how are signed cookies handled?
+    category: explain
+    expected:
+      - path: lib/response.js
+        symbol: res.cookie
+    reference_answer: >
+      res.cookie merges the options, requires req.secret for signed cookies, JSON-encodes
+      objects with a "j:" prefix, signs the value with cookie-signature ("s:" prefix) when
+      signed, converts maxAge to expires, defaults the path to "/", and appends a Set-Cookie
+      header built with the cookie module.
+
+  - id: express-017
+    question: How does sending a file handle errors like a missing file or an aborted request?
+    category: flow
+    expected:
+      - path: lib/response.js
+        symbol: res.sendFile
+      - path: lib/response.js
+        symbol: sendfile
+    reference_answer: >
+      res.sendFile validates the path (absolute or with a root option), creates a send
+      stream and calls the internal sendfile helper. sendfile listens for the stream's
+      events: aborted requests produce an ECONNABORTED error, directories an EISDIR error,
+      errors are passed to the callback, and the callback is also called when the response
+      finishes. Without a callback, errors (other than aborts) go to next(err).
+
+  - id: express-018
+    question: Give an overview of how the Express source is organized.
+    category: overview
+    expected:
+      - path: lib/express.js
+        symbol: createApplication
+      - path: lib/application.js
+        symbol: app.handle
+      - path: lib/response.js
+        symbol: res.send
+    reference_answer: >
+      lib/express.js exports createApplication and re-exports Router and the body-parser
+      and serve-static middleware. application.js holds app methods (settings, use, route,
+      render, listen, handle). request.js and response.js extend Node's IncomingMessage and
+      ServerResponse prototypes with helpers. view.js finds and renders templates, and
+      utils.js has ETag, query parser and trust-proxy helpers. Routing itself lives in the
+      separate router package.
+
+  - id: express-019
+    question: How does Express check the request's Content-Type?
+    category: locate
+    expected:
+      - path: lib/request.js
+        symbol: req.is
+    reference_answer: >
+      req.is(types...) flattens the arguments and calls the type-is module's typeis(this,
+      types), returning the matching type, false, or null when the request has no body.
+
+  - id: express-020
+    question: How does the app register a template engine for a file extension?
+    category: locate
+    expected:
+      - path: lib/application.js
+        symbol: app.engine
+    reference_answer: >
+      app.engine(ext, fn) requires fn to be a function, adds a leading dot to the extension
+      if missing, and stores the function in app.engines, which View uses to render files
+      with that extension.

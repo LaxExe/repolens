@@ -1,0 +1,276 @@
+# Requests eval questions. Expected locations were checked against the pinned commit.
+repo: https://github.com/psf/requests
+commit: 3c7baaa05ab4aa49cc819ce3a819d260de19c157
+questions:
+  - id: requests-001
+    question: When following a redirect, when is the Authorization header removed?
+    category: explain
+    expected:
+      - path: src/requests/sessions.py
+        symbol: SessionRedirectMixin.should_strip_auth
+      - path: src/requests/sessions.py
+        symbol: SessionRedirectMixin.rebuild_auth
+    reference_answer: >
+      rebuild_auth deletes the Authorization header when should_strip_auth returns True, then
+      re-applies netrc auth if trust_env is set. should_strip_auth returns True when the
+      hostname changes, or when the scheme or port changes, except for an http->https
+      upgrade on the standard ports (80 to 443) or a change between a default port and no
+      port with the same scheme.
+
+  - id: requests-002
+    question: Why does a POST become a GET after some redirects?
+    category: explain
+    expected:
+      - path: src/requests/sessions.py
+        symbol: SessionRedirectMixin.rebuild_method
+    reference_answer: >
+      rebuild_method changes the method to GET for a 303 See Other (unless it was HEAD), for
+      a 302 Found (unless HEAD, matching browser behaviour), and for a POST answered with a
+      301 Moved Permanently. 307 and 308 keep the original method.
+
+  - id: requests-003
+    question: Trace what happens when you call requests.get(url) until a Response comes back.
+    category: flow
+    expected:
+      - path: src/requests/api.py
+        symbol: request
+      - path: src/requests/sessions.py
+        symbol: Session.request
+      - path: src/requests/sessions.py
+        symbol: Session.send
+      - path: src/requests/adapters.py
+        symbol: HTTPAdapter.send
+    reference_answer: >
+      requests.get calls api.request, which opens a Session in a with block and calls
+      session.request. That builds a Request, prepares it with prepare_request (merging
+      session headers, cookies, auth and params), merges environment settings (proxies,
+      verify, cert) and calls Session.send. send picks the adapter with get_adapter, calls
+      HTTPAdapter.send (which gets a urllib3 connection and calls urlopen), times the call,
+      runs response hooks, extracts cookies, follows redirects with resolve_redirects, and
+      reads the content unless stream=True.
+
+  - id: requests-004
+    question: How does the adapter turn low-level urllib3 errors into requests exceptions?
+    category: explain
+    expected:
+      - path: src/requests/adapters.py
+        symbol: HTTPAdapter.send
+    reference_answer: >
+      HTTPAdapter.send wraps conn.urlopen in try/except. ProtocolError and OSError become
+      ConnectionError. MaxRetryError becomes ConnectTimeout, RetryError (response errors),
+      ProxyError or SSLError depending on its reason, else ConnectionError. ClosedPoolError
+      becomes ConnectionError, urllib3's ProxyError becomes ProxyError, SSL errors become
+      SSLError, ReadTimeoutError becomes ReadTimeout, and invalid headers become
+      InvalidHeader.
+
+  - id: requests-005
+    question: How is a timeout tuple interpreted?
+    category: locate
+    expected:
+      - path: src/requests/adapters.py
+        symbol: HTTPAdapter.send
+    reference_answer: >
+      In HTTPAdapter.send a tuple timeout is unpacked into (connect, read) and turned into a
+      urllib3 Timeout; a malformed tuple raises ValueError. A Timeout object is used as is,
+      and a single number sets both the connect and read timeouts.
+
+  - id: requests-006
+    question: Which adapter handles a URL when several are mounted?
+    category: explain
+    expected:
+      - path: src/requests/sessions.py
+        symbol: Session.get_adapter
+      - path: src/requests/sessions.py
+        symbol: Session.mount
+    reference_answer: >
+      Session.mount stores the adapter for its prefix and moves shorter prefixes after it,
+      so adapters stay ordered from longest to shortest prefix. get_adapter returns the
+      first adapter whose prefix matches the start of the URL (case-insensitively), so the
+      most specific prefix wins; with no match it raises InvalidSchema.
+
+  - id: requests-007
+    question: How are session-level settings merged with per-request settings, and how do you remove a session header for one request?
+    category: explain
+    expected:
+      - path: src/requests/sessions.py
+        symbol: merge_setting
+    reference_answer: >
+      merge_setting returns whichever setting is not None. If both are mappings it copies
+      the session setting into a dict, updates it with the request setting, then removes any
+      key whose value is None, so passing headers={"X": None} removes a session header for
+      that request. Non-mapping values (like verify) use the request's value.
+
+  - id: requests-008
+    question: Where does raise_for_status decide whether a response is an error?
+    category: locate
+    expected:
+      - path: src/requests/models.py
+        symbol: Response.raise_for_status
+    reference_answer: >
+      Response.raise_for_status decodes the reason (UTF-8, falling back to ISO-8859-1) and
+      raises HTTPError with "<code> Client Error: ..." for 400-499 or
+      "<code> Server Error: ..." for 500-599, including the URL.
+
+  - id: requests-009
+    question: How does Response.text pick a character encoding?
+    category: flow
+    expected:
+      - path: src/requests/models.py
+        symbol: Response.text
+      - path: src/requests/utils.py
+        symbol: get_encoding_from_headers
+    reference_answer: >
+      The adapter's build_response sets response.encoding from get_encoding_from_headers,
+      which uses the charset parameter of Content-Type, ISO-8859-1 for text/* types, or
+      UTF-8 for application/json. Response.text uses that encoding, or apparent_encoding
+      (charset detection) if it is None, and decodes with errors="replace", falling back to
+      the default codec on LookupError or TypeError.
+
+  - id: requests-010
+    question: How does digest authentication retry a request after a 401?
+    category: flow
+    expected:
+      - path: src/requests/auth.py
+        symbol: HTTPDigestAuth.handle_401
+      - path: src/requests/auth.py
+        symbol: HTTPDigestAuth.build_digest_header
+    reference_answer: >
+      HTTPDigestAuth.__call__ registers handle_401 as a response hook. On a 401 with a
+      "digest" WWW-Authenticate challenge (and fewer than two attempts), handle_401 rewinds
+      the request body, parses the challenge, consumes and closes the response, copies the
+      request, and sets the Authorization header from build_digest_header (computing the
+      MD5/SHA response with nonce count and cnonce). It then sends the new request through
+      the same connection and appends the original response to history.
+
+  - id: requests-011
+    question: Where is HTTP basic auth header built?
+    category: locate
+    expected:
+      - path: src/requests/auth.py
+        symbol: _basic_auth_str
+    reference_answer: >
+      _basic_auth_str base64-encodes "username:password" (latin-1 encoded) and returns
+      "Basic <token>". HTTPBasicAuth.__call__ sets it as the Authorization header.
+
+  - id: requests-012
+    question: How is the request body encoded for data, json and files arguments?
+    category: explain
+    expected:
+      - path: src/requests/models.py
+        symbol: PreparedRequest.prepare_body
+    reference_answer: >
+      PreparedRequest.prepare_body: if json is given without data, it serializes it with
+      complexjson.dumps and sets Content-Type application/json. Streams (iterables that
+      aren't strings, lists or dicts) are sent as-is with Content-Length or chunked
+      transfer encoding. With files it builds multipart/form-data via _encode_files;
+      otherwise data is form-urlencoded with _encode_params. It then sets Content-Length.
+
+  - id: requests-013
+    question: How does requests decide whether a request should skip the proxy?
+    category: locate
+    expected:
+      - path: src/requests/utils.py
+        symbol: should_bypass_proxies
+    reference_answer: >
+      should_bypass_proxies reads no_proxy (from the argument or the NO_PROXY environment
+      variable) and checks the URL's host against each entry: CIDR ranges and IPs for IP
+      hosts, and suffix matches on host or host:port otherwise. It also uses the platform's
+      proxy_bypass check, and returns True when the host should not use a proxy.
+
+  - id: requests-014
+    question: Why are header lookups case-insensitive?
+    category: locate
+    expected:
+      - path: src/requests/structures.py
+        symbol: CaseInsensitiveDict
+    reference_answer: >
+      Response and request headers use CaseInsensitiveDict, which stores entries keyed by the
+      lower-cased key while keeping the original key's case, so get/set/delete ignore case
+      and iteration returns the last-set casing.
+
+  - id: requests-015
+    question: How are redirects followed, and where is the redirect limit enforced?
+    category: flow
+    expected:
+      - path: src/requests/sessions.py
+        symbol: SessionRedirectMixin.resolve_redirects
+      - path: src/requests/sessions.py
+        symbol: SessionRedirectMixin.get_redirect_target
+    reference_answer: >
+      resolve_redirects loops while get_redirect_target returns a Location. It consumes the
+      old response, raises TooManyRedirects once history exceeds max_redirects, resolves
+      relative and scheme-relative URLs, copies the prepared request, adjusts the method
+      (rebuild_method), drops body headers when needed, updates cookies, rebuilds proxies and
+      auth, rewinds the body, then sends the new request (without auto-redirect) and yields
+      each response.
+
+  - id: requests-016
+    question: How are cookies from responses stored and sent on later requests in a session?
+    category: flow
+    expected:
+      - path: src/requests/cookies.py
+        symbol: extract_cookies_to_jar
+      - path: src/requests/sessions.py
+        symbol: Session.prepare_request
+    reference_answer: >
+      After each response, Session.send calls extract_cookies_to_jar, which wraps the
+      request and urllib3 response in MockRequest/MockResponse so http.cookiejar can read
+      the Set-Cookie headers into the session's RequestsCookieJar. prepare_request merges
+      the session cookies with the request's cookies (merge_cookies), and prepare_cookies
+      writes the Cookie header using get_cookie_header.
+
+  - id: requests-017
+    question: What is the connection pool and retry setup of the default HTTP adapter?
+    category: explain
+    expected:
+      - path: src/requests/adapters.py
+        symbol: HTTPAdapter.__init__
+      - path: src/requests/adapters.py
+        symbol: HTTPAdapter.init_poolmanager
+    reference_answer: >
+      HTTPAdapter.__init__ takes pool_connections and pool_maxsize (default 10 each),
+      max_retries (default 0, turned into a urllib3 Retry with read=False) and pool_block,
+      then calls init_poolmanager, which creates a urllib3 PoolManager with those settings.
+      Proxy managers are created lazily per proxy by proxy_manager_for.
+
+  - id: requests-018
+    question: Where is the URL validated and normalized before sending?
+    category: locate
+    expected:
+      - path: src/requests/models.py
+        symbol: PreparedRequest.prepare_url
+    reference_answer: >
+      PreparedRequest.prepare_url strips whitespace, leaves non-HTTP schemes alone, parses
+      the URL with urllib3's parse_url (raising InvalidURL on errors), requires a scheme
+      (MissingSchema) and host, IDNA-encodes non-ASCII hosts, adds "/" as the path, encodes
+      params into the query string, and requotes the URL.
+
+  - id: requests-019
+    question: Give an overview of the main objects involved in sending a request with this library.
+    category: overview
+    expected:
+      - path: src/requests/sessions.py
+        symbol: Session
+      - path: src/requests/models.py
+        symbol: PreparedRequest
+      - path: src/requests/adapters.py
+        symbol: HTTPAdapter
+      - path: src/requests/models.py
+        symbol: Response
+    reference_answer: >
+      api.py has the convenience functions, which use a Session. A Session holds defaults
+      (headers, cookies, auth, proxies, hooks) and mounted adapters. A Request is a
+      user-level description that gets prepared into a PreparedRequest (exact bytes to
+      send). HTTPAdapter sends it over urllib3 connection pools and builds a Response, which
+      exposes status, headers, content, text and json.
+
+  - id: requests-020
+    question: How are hooks called on a response?
+    category: locate
+    expected:
+      - path: src/requests/hooks.py
+        symbol: dispatch_hook
+    reference_answer: >
+      dispatch_hook looks up the hook list for the given key ("response" is the only event),
+      wraps a single callable in a list, calls each hook with the data, and replaces the
+      data with the hook's return value when it isn't None.

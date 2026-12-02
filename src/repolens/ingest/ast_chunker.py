@@ -110,6 +110,32 @@ def _function_variable_name(node: Node, spec: AstSpec) -> str | None:
     return None
 
 
+def _assigned_function(node: Node, spec: AstSpec) -> tuple[str | None, str] | None:
+    """`app.handle = function () {}` -> ("app", "handle"); `foo = () => {}` -> (None, "foo")."""
+    if node.type not in spec.function_assignments:
+        return None
+    expr = node.named_children[0] if node.named_children else None
+    if expr is None or expr.type != "assignment_expression":
+        return None
+    value = expr.child_by_field_name("right")
+    # `exports = module.exports = function () {}`: follow the chain to the function.
+    while value is not None and value.type == "assignment_expression":
+        value = value.child_by_field_name("right")
+    if value is None or value.type not in spec.function_values:
+        return None
+    left = expr.child_by_field_name("left")
+    if left is None:
+        return None
+    if left.type == "member_expression":
+        prop = _text(left.child_by_field_name("property"))
+        if prop:
+            return _text(left.child_by_field_name("object")), prop
+        return None
+    if left.type == "identifier" and (name := _text(left)):
+        return None, name
+    return None
+
+
 def _methods_of(class_node: Node, spec: AstSpec) -> list[tuple[Node, Node]]:
     """(outer node incl. decorators, inner definition) for each method in a class body."""
     body = class_node.child_by_field_name("body")
@@ -150,6 +176,9 @@ def _collect_defs(root: Node, spec: AstSpec, lines: list[str]) -> list[_Def]:
             defs.append(_Def(start, end, "function", name, None, signature))
         elif (var_name := _function_variable_name(inner, spec)) is not None:
             defs.append(_Def(start, end, "function", var_name, None, signature))
+        elif (assigned := _assigned_function(inner, spec)) is not None:
+            owner, fn_name = assigned
+            defs.append(_Def(start, end, "function", fn_name, owner, signature))
     return defs
 
 

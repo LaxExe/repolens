@@ -1,0 +1,270 @@
+# Flask eval questions. Expected locations were checked against the pinned commit.
+repo: https://github.com/pallets/flask
+commit: 49943b5a94413a530761350f04e896f76e8d620e
+questions:
+  - id: flask-001
+    question: Where does Flask match an incoming URL to a rule and its view arguments?
+    category: locate
+    expected:
+      - path: src/flask/ctx.py
+        symbol: AppContext.match_request
+    reference_answer: >
+      AppContext.match_request (ctx.py) calls url_adapter.match(return_rule=True) and stores
+      the matched rule and view_args on the request, or stores the HTTPException as
+      request.routing_exception. It is called from AppContext.push when a request context is
+      pushed.
+
+  - id: flask-002
+    question: How does Flask call the view function for a matched route?
+    category: explain
+    expected:
+      - path: src/flask/app.py
+        symbol: Flask.dispatch_request
+    reference_answer: >
+      Flask.dispatch_request re-raises any routing exception, answers automatic OPTIONS
+      requests with make_default_options_response, and otherwise looks up
+      view_functions[rule.endpoint] and calls it (through ensure_sync) with the request's
+      view_args.
+
+  - id: flask-003
+    question: Trace what happens to a request from the moment the WSGI server calls the app until a response is returned.
+    category: flow
+    expected:
+      - path: src/flask/app.py
+        symbol: Flask.wsgi_app
+      - path: src/flask/app.py
+        symbol: Flask.full_dispatch_request
+      - path: src/flask/app.py
+        symbol: Flask.finalize_request
+    reference_answer: >
+      Flask.__call__ delegates to wsgi_app, which builds a context with request_context,
+      pushes it (which loads the session and matches the URL), then calls
+      full_dispatch_request. That sends request_started, runs preprocess_request (before
+      request hooks), calls dispatch_request if no hook returned a value, handles exceptions
+      with handle_user_exception, and finalize_request turns the return value into a
+      response via make_response and process_response. Unhandled errors go to
+      handle_exception. Finally the context is popped (teardown) and the response is called
+      with environ and start_response.
+
+  - id: flask-004
+    question: In what order are after_request functions run, and when is the session saved?
+    category: explain
+    expected:
+      - path: src/flask/app.py
+        symbol: Flask.process_response
+    reference_answer: >
+      process_response first runs the context's after_this_request functions, then for each
+      blueprint of the request and finally the app (None key) runs after_request_funcs in
+      reverse order of registration. After that, unless the session is a null session, it
+      calls session_interface.save_session to write the session to the response.
+
+  - id: flask-005
+    question: How is the session cookie signed and what happens if the signature is invalid?
+    category: explain
+    expected:
+      - path: src/flask/sessions.py
+        symbol: SecureCookieSessionInterface
+    reference_answer: >
+      SecureCookieSessionInterface.get_signing_serializer builds an itsdangerous
+      URLSafeTimedSerializer from SECRET_KEY (plus SECRET_KEY_FALLBACKS) with a salt, the
+      session JSON serializer, HMAC key derivation and a SHA-1 digest. It returns None if no
+      secret key is set. open_session loads the cookie with a max_age equal to
+      permanent_session_lifetime; on BadSignature it returns a new empty session.
+
+  - id: flask-006
+    question: Where are configuration values loaded from environment variables with a prefix?
+    category: locate
+    expected:
+      - path: src/flask/config.py
+        symbol: Config.from_prefixed_env
+    reference_answer: >
+      Config.from_prefixed_env loads environment variables starting with a prefix (FLASK_ by
+      default), tries to parse each value as JSON (falling back to the string), and supports
+      nested keys with double underscores.
+
+  - id: flask-007
+    question: How does Flask find the application object when you run the flask command?
+    category: flow
+    expected:
+      - path: src/flask/cli.py
+        symbol: locate_app
+      - path: src/flask/cli.py
+        symbol: find_best_app
+      - path: src/flask/cli.py
+        symbol: ScriptInfo
+    reference_answer: >
+      ScriptInfo.load_app uses the --app value (or tries wsgi.py and app.py). It imports the
+      module with locate_app (after prepare_import adjusts sys.path). If no attribute is
+      named, find_best_app looks for an `app` or `application` attribute, a single Flask
+      instance, or a create_app/make_app factory. If an attribute is named,
+      find_app_by_string evaluates it, calling a factory if needed.
+
+  - id: flask-008
+    question: What does url_for do to build a URL, and how does it handle building outside a request?
+    category: explain
+    expected:
+      - path: src/flask/app.py
+        symbol: Flask.url_for
+    reference_answer: >
+      Flask.url_for uses the request's url_adapter when inside a request, resolving
+      endpoints starting with "." relative to the current blueprint. Outside a request it
+      creates an adapter from the app context, which requires SERVER_NAME to be configured
+      (otherwise it raises). It injects url_defaults, calls adapter.build, and on a
+      BuildError calls handle_url_build_error. It also handles _anchor, _method, _scheme
+      and _external.
+
+  - id: flask-009
+    question: How does Flask convert a view's return value (string, dict, tuple) into a Response?
+    category: explain
+    expected:
+      - path: src/flask/app.py
+        symbol: Flask.make_response
+    reference_answer: >
+      Flask.make_response unpacks tuples of (body, status, headers) or (body, headers). It
+      turns str/bytes/iterators into response_class instances, dicts and lists into JSON
+      with self.json.response, and calls other callables as WSGI apps. It raises TypeError
+      for None or invalid types, then applies the status and extends the headers.
+
+  - id: flask-010
+    question: How are blueprints registered on an application?
+    category: flow
+    expected:
+      - path: src/flask/sansio/app.py
+        symbol: App.register_blueprint
+      - path: src/flask/sansio/blueprints.py
+        symbol: Blueprint.register
+    reference_answer: >
+      App.register_blueprint calls blueprint.register(self, options). Blueprint.register
+      checks for name collisions, records the blueprint in app.blueprints, merges its
+      handler functions into the app (_merge_blueprint_funcs), creates a
+      BlueprintSetupState and runs every deferred function recorded with `record` (such as
+      add_url_rule), then registers nested blueprints with combined name and url prefixes.
+
+  - id: flask-011
+    question: Where is the request routing adapter created?
+    category: locate
+    expected:
+      - path: src/flask/app.py
+        symbol: Flask.create_url_adapter
+    reference_answer: >
+      Flask.create_url_adapter binds the app's url_map to the WSGI environ for a request
+      (honouring SERVER_NAME, subdomain matching and host matching), or, without a request,
+      binds it using SERVER_NAME, APPLICATION_ROOT and PREFERRED_URL_SCHEME.
+
+  - id: flask-012
+    question: How are unhandled exceptions turned into a 500 response?
+    category: explain
+    expected:
+      - path: src/flask/app.py
+        symbol: Flask.handle_exception
+    reference_answer: >
+      Flask.handle_exception sends the got_request_exception signal, re-raises if exception
+      propagation is enabled (testing/debug), otherwise logs the exception with
+      log_exception, wraps it in InternalServerError, looks up a registered 500 error
+      handler and calls it if found, then finalizes the response with from_error_handler.
+
+  - id: flask-013
+    question: Which function finds the right error handler for an exception?
+    category: locate
+    expected:
+      - path: src/flask/sansio/app.py
+        symbol: App._find_error_handler
+    reference_answer: >
+      App._find_error_handler (sansio/app.py) walks the exception's class MRO and checks
+      error_handler_spec for the request's blueprints and then the app, first by HTTP code
+      and then by None (any code), returning the first matching handler.
+
+  - id: flask-014
+    question: How does the test client let you modify the session before a request?
+    category: explain
+    expected:
+      - path: src/flask/testing.py
+        symbol: FlaskClient.session_transaction
+    reference_answer: >
+      FlaskClient.session_transaction is a context manager that builds a test request
+      context, opens the session through the app's session_interface, yields it for
+      modification, then saves it to a response and copies the resulting Set-Cookie headers
+      into the client's cookie jar.
+
+  - id: flask-015
+    question: How does MethodView dispatch to get, post and other methods?
+    category: explain
+    expected:
+      - path: src/flask/views.py
+        symbol: MethodView
+    reference_answer: >
+      MethodView.__init_subclass__ collects the HTTP method names defined on the class into
+      `methods`. MethodView.dispatch_request looks up the lowercased request method on the
+      instance, falls back to get for HEAD, asserts the method exists, and calls it via
+      ensure_sync with the URL arguments.
+
+  - id: flask-016
+    question: What JSON provider does Flask use by default and how does it serialize unsupported types?
+    category: explain
+    expected:
+      - path: src/flask/json/provider.py
+        symbol: DefaultJSONProvider
+      - path: src/flask/json/provider.py
+        symbol: _default
+    reference_answer: >
+      DefaultJSONProvider uses the standard json module. Its default function (_default)
+      handles dates (HTTP date format), decimal.Decimal and uuid.UUID (as strings),
+      dataclasses (dataclasses.asdict) and objects with __html__, and raises TypeError
+      otherwise. Settings like ensure_ascii, sort_keys and compact output are attributes.
+
+  - id: flask-017
+    question: How do render_template and template lookup across blueprints work?
+    category: flow
+    expected:
+      - path: src/flask/templating.py
+        symbol: render_template
+      - path: src/flask/templating.py
+        symbol: DispatchingJinjaLoader
+    reference_answer: >
+      render_template gets the app's jinja_env, loads the template by name, and calls
+      _render, which updates the context with context processors, sends
+      before_render_template, renders, and sends template_rendered. The environment's
+      loader is DispatchingJinjaLoader, which searches the app's loader first and then each
+      blueprint's loader (or reports every attempt when EXPLAIN_TEMPLATE_LOADING is on).
+
+  - id: flask-018
+    question: Where are before_request functions executed, and can they stop the request?
+    category: locate
+    expected:
+      - path: src/flask/app.py
+        symbol: Flask.preprocess_request
+    reference_answer: >
+      Flask.preprocess_request runs url_value_preprocessors and then before_request_funcs
+      for the app and the request's blueprints. If any before_request function returns a
+      non-None value, that value is returned and dispatch_request is skipped.
+
+  - id: flask-019
+    question: Give an overview of how Flask is split between sansio and WSGI-specific code.
+    category: overview
+    expected:
+      - path: src/flask/sansio/app.py
+        symbol: App
+      - path: src/flask/app.py
+        symbol: Flask
+      - path: src/flask/sansio/scaffold.py
+        symbol: Scaffold
+    reference_answer: >
+      The sansio package holds I/O-independent logic: Scaffold (shared by apps and
+      blueprints: route decorators, hook registries, error handlers), App (config, url_map,
+      blueprint registration, template helpers) and Blueprint. src/flask/app.py defines
+      Flask(App), adding the WSGI request handling: contexts, dispatching, responses, the
+      test client and running the server.
+
+  - id: flask-020
+    question: How are flashed messages stored and retrieved?
+    category: explain
+    expected:
+      - path: src/flask/helpers.py
+        symbol: flash
+      - path: src/flask/helpers.py
+        symbol: get_flashed_messages
+    reference_answer: >
+      flash appends a (category, message) tuple to the session's "_flashes" list and sends
+      the message_flashed signal. get_flashed_messages pops "_flashes" from the session the
+      first time it is called in a request (caching them on the context), and can filter by
+      category or return the categories with the messages.

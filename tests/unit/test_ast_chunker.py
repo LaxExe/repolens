@@ -96,3 +96,33 @@ def test_unsupported_language_falls_back_to_windows() -> None:
     chunks = chunk_file(FileRecord("notes.txt", "text", len(text), 100, text), "a/b")
     assert {c.kind for c in chunks} == {"window"}
     assert all(c.chunker == "ast" for c in chunks)
+
+
+def test_javascript_function_assignments() -> None:
+    text = (
+        "var app = exports = module.exports = {};\n"
+        "\n"
+        "app.handle = function handle(req, res) {\n"
+        "  return res.end();\n"
+        "};\n"
+        "\n"
+        "exports.compile = function (val) {\n"
+        "  return val;\n"
+        "};\n"
+        "\n"
+        "View.prototype.lookup = function lookup(name) {\n"
+        "  return name;\n"
+        "};\n"
+        "\n"
+        "handler = () => 1;\n"
+        "app.port = 3000;\n"
+    )
+    record = FileRecord("lib/app.js", "javascript", len(text), text.count("\n") + 1, text)
+    named = _by_name(chunk_file(record, "acme/sample"))
+
+    assert (named[("app", "handle")].start_line, named[("app", "handle")].end_line) == (3, 5)
+    assert ("exports", "compile") in named
+    assert ("View.prototype", "lookup") in named
+    assert (None, "handler") in named
+    # Assigning a non-function value is not a definition.
+    assert ("app", "port") not in named

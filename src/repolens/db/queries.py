@@ -496,6 +496,37 @@ def find_symbols(
     return rows[:limit]
 
 
+def definition_ranges(
+    conn: psycopg.Connection, repo_id: int, path: str, symbol: str
+) -> list[tuple[int, int]]:
+    """Line ranges of a definition (`name` or `Parent.name`) in one file, from the AST index.
+
+    A large class is stored as a header chunk plus method chunks; its range is widened to
+    cover all of them.
+    """
+    parent, _, name = symbol.rpartition(".")
+    rows = conn.execute(
+        """
+        SELECT start_line, end_line, kind FROM chunks
+        WHERE repo_id = %s AND chunker = 'ast' AND path = %s AND symbol_name = %s
+          AND (%s = '' OR parent_symbol = %s)
+        ORDER BY start_line
+        """,
+        (repo_id, path, name, parent, parent),
+    ).fetchall()
+    ranges = [(int(r[0]), int(r[1])) for r in rows]
+    if any(r[2] == "class_header" for r in rows):
+        members = conn.execute(
+            "SELECT min(start_line), max(end_line) FROM chunks WHERE repo_id = %s "
+            "AND chunker = 'ast' AND path = %s AND parent_symbol = %s",
+            (repo_id, path, name),
+        ).fetchone()
+        if members and members[0] is not None:
+            start = min(r[0] for r in ranges)
+            ranges = [(start, max(int(members[1]), max(r[1] for r in ranges)))]
+    return ranges
+
+
 # ---------------------------------------------------------------------------
 # Query logs and stats
 # ---------------------------------------------------------------------------

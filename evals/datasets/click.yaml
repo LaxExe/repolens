@@ -1,0 +1,278 @@
+# Click eval questions. Expected locations were checked against the pinned commit.
+repo: https://github.com/pallets/click
+commit: 08b803cf32ceb2ae6a772c62d5da42757a897d44
+questions:
+  - id: click-001
+    question: In what order does Click look for a parameter's value (command line, environment, defaults)?
+    category: explain
+    expected:
+      - path: src/click/core.py
+        symbol: Parameter.consume_value
+    reference_answer: >
+      Parameter.consume_value takes the value from the parsed command line first. If it is
+      unset it tries the environment variable (value_from_envvar), then the context's
+      default_map (lookup_default, splitting strings for multi-value params), then the
+      parameter's own default (get_default). It returns the value with a ParameterSource
+      (COMMANDLINE, ENVIRONMENT, DEFAULT_MAP or DEFAULT).
+
+  - id: click-002
+    question: How does a group decide which subcommand to run and invoke it?
+    category: flow
+    expected:
+      - path: src/click/core.py
+        symbol: Group.invoke
+      - path: src/click/core.py
+        symbol: Group.resolve_command
+    reference_answer: >
+      Group.invoke fails with "Missing command." if no args are left (unless
+      invoke_without_command). Otherwise it calls resolve_command, which looks up args[0]
+      with get_command (retrying with token_normalize_func) and raises NoSuchCommand if it
+      isn't found. It runs the group's own callback, creates a sub-context with
+      cmd.make_context and invokes the subcommand inside it. In chain mode it resolves and
+      creates all sub-contexts first, invokes each, and passes the list of results to the
+      result callback.
+
+  - id: click-003
+    question: Where are command-line arguments parsed into parameter values?
+    category: locate
+    expected:
+      - path: src/click/core.py
+        symbol: Command.parse_args
+    reference_answer: >
+      Command.parse_args raises NoArgsIsHelpError when there are no args and no_args_is_help
+      is set, builds an _OptionParser with make_parser, parses the args, then calls
+      handle_parse_result on each parameter in processing order. It converts UNSET values to
+      None and fails on unexpected extra arguments unless allow_extra_args.
+
+  - id: click-004
+    question: Why do eager parameters like --help and --version run before other options?
+    category: explain
+    expected:
+      - path: src/click/core.py
+        symbol: iter_params_for_processing
+    reference_answer: >
+      iter_params_for_processing sorts the declared parameters by (not is_eager, position in
+      the invocation order), so eager parameters are processed first and the rest follow in
+      the order the user typed them; parameters not given on the command line come last.
+      --help and --version are eager, so their callbacks run and exit before other values
+      are validated.
+
+  - id: click-005
+    question: What happens when a Click program raises a usage error or the user presses Ctrl-C?
+    category: explain
+    expected:
+      - path: src/click/core.py
+        symbol: Command.main
+    reference_answer: >
+      Command.main, in standalone mode, catches ClickException (including UsageError) and
+      shows it with e.show() and exits with its exit code. Abort, EOFError and
+      KeyboardInterrupt print "Aborted!" to stderr and exit with code 1. An EPIPE OSError is
+      silenced by wrapping stdout/stderr. With standalone_mode=False these exceptions are
+      re-raised instead.
+
+  - id: click-006
+    question: How does a Choice parameter match the user's input, and is it case sensitive?
+    category: explain
+    expected:
+      - path: src/click/types.py
+        symbol: Choice.convert
+      - path: src/click/types.py
+        symbol: Choice.normalize_choice
+    reference_answer: >
+      Choice.convert normalizes the input with normalize_choice (enum members use their name,
+      the context's token_normalize_func is applied, and the value is casefolded when
+      case_sensitive is False) and compares it with the normalized choices, returning the
+      original choice that matches. If none match it fails with an "invalid choice" message
+      listing the choices. Matching is case sensitive by default.
+
+  - id: click-007
+    question: Where does Click handle an unknown long option like --verbsoe?
+    category: locate
+    expected:
+      - path: src/click/parser.py
+        symbol: _OptionParser._match_long_opt
+    reference_answer: >
+      _OptionParser._match_long_opt raises NoSuchOption when the option isn't registered,
+      passing the known long options as possibilities so the error can suggest close
+      matches. It also raises BadOptionUsage when a flag is given a value with "=".
+
+  - id: click-008
+    question: How does Click prompt for an option value when it isn't given?
+    category: flow
+    expected:
+      - path: src/click/core.py
+        symbol: Option.prompt_for_value
+      - path: src/click/termui.py
+        symbol: prompt
+    reference_answer: >
+      When an Option with prompt set has no value, Option.prompt_for_value is used. Boolean
+      flags use confirm() for a y/n question. Other options call termui.prompt with the
+      default, type, hide_input, show_choices and confirmation_prompt, using the option's
+      process_value as value_proc, so prompt repeats until the input converts and validates.
+
+  - id: click-009
+    question: How does the CliRunner capture output and the exit code in tests?
+    category: flow
+    expected:
+      - path: src/click/testing.py
+        symbol: CliRunner.invoke
+      - path: src/click/testing.py
+        symbol: CliRunner.isolation
+    reference_answer: >
+      CliRunner.isolation temporarily replaces sys.stdin/stdout/stderr with in-memory
+      streams, applies environment overrides, and patches the termui input functions.
+      CliRunner.invoke runs the command's main() inside that isolation, catches SystemExit to
+      get the exit code (and other exceptions when catch_exceptions is on), and returns a
+      Result with the output bytes, exit code and any exception.
+
+  - id: click-010
+    question: How does pass_obj style decoration find an object of a given type in the context chain?
+    category: explain
+    expected:
+      - path: src/click/decorators.py
+        symbol: make_pass_decorator
+      - path: src/click/core.py
+        symbol: Context.find_object
+    reference_answer: >
+      make_pass_decorator(object_type, ensure) returns a decorator that gets the current
+      context and calls ctx.ensure_object (create if missing) or ctx.find_object, which walks
+      up through parent contexts and returns the first ctx.obj that is an instance of the
+      type. If nothing is found it raises RuntimeError; otherwise it invokes the function
+      with the object as the first argument.
+
+  - id: click-011
+    question: Where is the help page text assembled?
+    category: locate
+    expected:
+      - path: src/click/core.py
+        symbol: Command.format_help
+    reference_answer: >
+      Command.get_help creates a formatter and calls format_help, which writes the usage
+      line, the help text, the options section and the epilog in that order. Groups also add
+      a Commands section through format_commands.
+
+  - id: click-012
+    question: Where does Click decide where an app should store its config files on each OS?
+    category: locate
+    expected:
+      - path: src/click/utils.py
+        symbol: get_app_dir
+    reference_answer: >
+      get_app_dir uses APPDATA (or LOCALAPPDATA when not roaming) on Windows,
+      ~/Library/Application Support/<name> on macOS, and $XDG_CONFIG_HOME (default ~/.config)
+      with a lower-cased, dashed name on other POSIX systems, or ~/.<name> when force_posix.
+
+  - id: click-013
+    question: How does shell completion work end to end?
+    category: flow
+    expected:
+      - path: src/click/shell_completion.py
+        symbol: shell_complete
+      - path: src/click/shell_completion.py
+        symbol: ShellComplete
+      - path: src/click/shell_completion.py
+        symbol: _resolve_context
+    reference_answer: >
+      Command.main checks for the completion environment variable and calls
+      shell_complete, which picks the ShellComplete subclass for the shell. Its "source"
+      instruction prints the shell script; its "complete" instruction reads the words from
+      the environment, rebuilds the context with _resolve_context (parsing in
+      resilient_parsing mode through groups), finds what's being completed with
+      _resolve_incomplete and returns the CompletionItems formatted for that shell.
+
+  - id: click-014
+    question: How are the @command and @option decorators turned into a Command object?
+    category: flow
+    expected:
+      - path: src/click/decorators.py
+        symbol: command
+      - path: src/click/decorators.py
+        symbol: _param_memo
+    reference_answer: >
+      @option and @argument create Parameter objects and attach them to the function's
+      __click_params__ list via _param_memo. @command then builds the Command class with the
+      function as its callback, taking the collected params (reversed so they appear in
+      declaration order), using the docstring as help, and deriving the name from the
+      function name.
+
+  - id: click-015
+    question: How does Click turn a parameter's raw string into the right Python type?
+    category: explain
+    expected:
+      - path: src/click/core.py
+        symbol: Parameter.type_cast_value
+      - path: src/click/types.py
+        symbol: convert_type
+    reference_answer: >
+      Each Parameter has a ParamType chosen by convert_type, from an explicit type, the
+      default's type, or STRING. Parameter.type_cast_value calls the type's convert on the
+      value (or on each item for nargs != 1 or multiple=True, checking counts), and types
+      call fail() to raise BadParameter on invalid input.
+
+  - id: click-016
+    question: Which exception class prints usage information along with an error, and how is it formatted?
+    category: locate
+    expected:
+      - path: src/click/exceptions.py
+        symbol: UsageError
+    reference_answer: >
+      UsageError.show prints the command's usage and a hint to run --help (if the context has
+      a help option), then "Error: <message>" to stderr. It uses exit code 2.
+
+  - id: click-017
+    question: How does a Context clean up resources registered with with_resource?
+    category: explain
+    expected:
+      - path: src/click/core.py
+        symbol: Context.with_resource
+      - path: src/click/core.py
+        symbol: Context.close
+    reference_answer: >
+      Context.with_resource enters a context manager on the context's ExitStack and returns
+      the result. Context.close (called when the outermost `with ctx` exits) closes the
+      ExitStack, which exits those resources and runs call_on_close callbacks, then creates a
+      new ExitStack.
+
+  - id: click-018
+    question: How are command-line options matched when several short flags are combined, like -abc?
+    category: explain
+    expected:
+      - path: src/click/parser.py
+        symbol: _OptionParser._match_short_opt
+    reference_answer: >
+      _OptionParser._match_short_opt walks each character after the prefix, looks up "-x"
+      in the short options, and raises NoSuchOption (or keeps it as a leftover arg with
+      ignore_unknown_options) if it is unknown. If an option takes a value, the rest of the
+      string (or the next argument) is used as the value and processing stops; otherwise
+      each flag is processed in turn.
+
+  - id: click-019
+    question: Give an overview of the main classes in Click and how they relate.
+    category: overview
+    expected:
+      - path: src/click/core.py
+        symbol: Context
+      - path: src/click/core.py
+        symbol: Command
+      - path: src/click/core.py
+        symbol: Group
+      - path: src/click/core.py
+        symbol: Parameter
+    reference_answer: >
+      core.py holds the model. Command is a CLI command with params and a callback; Group is
+      a Command with subcommands; Parameter is the base of Option and Argument. Each
+      invocation creates a Context that holds the parsed params, the parent context, obj and
+      settings. Parsing is done by _OptionParser in parser.py, conversion by ParamType
+      classes in types.py, and output helpers live in termui.py, formatting.py and utils.py.
+
+  - id: click-020
+    question: How does echo decide whether to strip ANSI color codes?
+    category: explain
+    expected:
+      - path: src/click/utils.py
+        symbol: echo
+    reference_answer: >
+      echo picks stdout or stderr, converts the message to str/bytes and appends a newline.
+      For text output it calls should_strip_ansi (for example when the stream isn't a
+      terminal), strips styles with strip_ansi when needed (or uses the Windows color
+      wrapper), writes and flushes.
