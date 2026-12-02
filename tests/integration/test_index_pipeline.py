@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
-from contextlib import contextmanager
-from pathlib import Path
-
 import pytest
 
 from repolens.db import queries
@@ -14,25 +10,6 @@ from repolens.ingest import pipeline
 from repolens.worker import Worker
 
 pytestmark = pytest.mark.integration
-
-SAMPLE = Path(__file__).parents[1] / "fixtures" / "sample_repo"
-SHA = "c" * 40
-
-
-@pytest.fixture
-def fake_github(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    """Make 'cloning' copy the fixture repo and skip GitHub API calls."""
-
-    @contextmanager
-    def fake_clone(ref, sha):
-        dest = tmp_path / "clone"
-        shutil.rmtree(dest, ignore_errors=True)
-        shutil.copytree(SAMPLE, dest)
-        yield dest
-
-    monkeypatch.setattr(pipeline, "temporary_clone", fake_clone)
-    monkeypatch.setattr(pipeline, "fetch_metadata", lambda ref: None)
-    monkeypatch.setattr(pipeline, "resolve_commit", lambda ref, sha=None: sha or SHA)
 
 
 def test_index_and_cache_hit(db: str, fake_github) -> None:

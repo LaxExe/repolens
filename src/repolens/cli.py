@@ -111,6 +111,32 @@ def index(
     )
 
 
+@app.command("search")
+def search(
+    repo: str = typer.Argument(..., help="Repo id, owner/name or URL."),
+    question: str = typer.Argument(...),
+    strategy: str = typer.Option("hybrid_rerank", help="baseline | ast | hybrid | hybrid_rerank"),
+    top_k: int = typer.Option(8, help="How many results."),
+) -> None:
+    """Show what retrieval returns for a question, with the rank from each stage."""
+    from repolens.retrieval.retriever import retrieve
+
+    row = resolve_repo(repo)
+    result = retrieve(row.id, question, strategy, top_k=top_k)
+    table = Table("#", "location", "symbol", "kind", "score", "vector", "keyword", "rerank")
+    for i, c in enumerate(result.chunks, start=1):
+        table.add_row(
+            str(i),
+            f"{c.path}:{c.start_line}-{c.end_line}",
+            c.label,
+            c.kind,
+            f"{c.score:.3f}",
+            *(str(c.ranks.get(k, "-")) for k in ("vector", "keyword", "rerank")),
+        )
+    console.print(table)
+    console.print(f"stage ms: {result.stage_ms}")
+
+
 @app.command("worker")
 def worker(verbose: bool = typer.Option(False, "--verbose", "-v")) -> None:
     """Run the background indexing worker."""

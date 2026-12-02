@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import os
+import shutil
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import psycopg
@@ -75,3 +77,23 @@ def db(database: str) -> Iterator[str]:
             "TRUNCATE query_logs, index_jobs, chunks, files, repos RESTART IDENTITY CASCADE"
         )
     yield database
+
+
+SAMPLE_SHA = "c" * 40
+
+
+@pytest.fixture
+def fake_github(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """Make 'cloning' copy the fixture repo and skip GitHub API calls."""
+    from repolens.ingest import pipeline
+
+    @contextmanager
+    def fake_clone(ref, sha):
+        dest = tmp_path / "clone"
+        shutil.rmtree(dest, ignore_errors=True)
+        shutil.copytree(SAMPLE_REPO, dest)
+        yield dest
+
+    monkeypatch.setattr(pipeline, "temporary_clone", fake_clone)
+    monkeypatch.setattr(pipeline, "fetch_metadata", lambda ref: None)
+    monkeypatch.setattr(pipeline, "resolve_commit", lambda ref, sha=None: sha or SAMPLE_SHA)
