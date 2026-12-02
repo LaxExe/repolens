@@ -153,6 +153,11 @@ def _logged(
                 slug, mode, strategy, data.get("status"), data["tokens"]["input"],
                 data["tokens"]["output"], data["cost_usd"], data.get("total_ms"),
             )  # fmt: skip
+        elif event == "error":
+            log.warning(
+                "question failed repo=%s mode=%s strategy=%s: %s",
+                slug, mode, strategy, data.get("message"),
+            )  # fmt: skip
         yield event, data
 
 

@@ -4,6 +4,15 @@ Prices are USD per million tokens. They change: check the providers' pricing pag
 update PRICES_CHECKED when you do.
   - Anthropic: https://docs.claude.com/en/docs/about-claude/pricing
   - Voyage AI: https://docs.voyageai.com/docs/pricing
+
+Checked 2026-12-02:
+  - Claude Opus 5.5 $4 / $20, cache read $0.20; Opus 5 $5 / $25; Sonnet 5.5 $2 / $10, cache
+    read $0.10; Haiku 5.5 $0.10 / $0.50 (prompts up to 100K tokens). 5-minute cache writes
+    cost 1.25x input. Source: Anthropic's model and pricing reference.
+  - Voyage rerank-2.5 $0.05 and rerank-2.5-lite $0.02 per million tokens (official page).
+    voyage-code-3 $0.18 per million from third-party listings; the official table did not
+    show it when checked. Voyage gives each account free tokens (200M for voyage-code-3),
+    which these estimates ignore, so real bills start lower.
 """
 
 from __future__ import annotations

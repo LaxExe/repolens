@@ -18,7 +18,7 @@ def test_index_and_cache_hit(db: str, fake_github) -> None:
         "acme/sample", progress=lambda stage, done, total: stages.append(stage)
     )
     assert repo.status == "ready" and repo.chunkers == ["ast"]
-    assert repo.file_count == 5 and repo.chunk_count and repo.chunk_count > 20
+    assert repo.file_count == 6 and repo.chunk_count and repo.chunk_count > 20
     assert "Key definitions" in (repo.repo_map or "")
     assert stages[0] == "cloning" and stages[-1] == "done"
 
