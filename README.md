@@ -43,7 +43,7 @@ RepoLens takes the opposite approach:
 
 - **It reads the actual code** at a specific commit; it doesn't rely on what a model remembers.
 - **It shows its work.** Every claim cites `path:start-end`, and the citations are checked by code, not trusted blindly.
-- **It's measured.** A 100-question hand-checked eval shows how accurate each retrieval technique and the agent are, and what they cost.
+- **It's measured.** A 100-question eval over five pinned repositories shows how accurate each retrieval technique and the agent are, and what they cost.
 
 ---
 
@@ -79,8 +79,8 @@ RepoLens takes the opposite approach:
 
 ## Results
 
-> Measured on **100 hand-checked questions** across 5 repositories (Flask, FastAPI, Requests, Click, Express), each pinned to a fixed commit. See [Evaluation methodology](#evaluation-methodology).
-> _Numbers are filled in from `repolens eval` output. Nothing here is estimated._
+> Measured on **100 questions** across 5 repositories (Flask, FastAPI, Requests, Click, Express), each pinned to a fixed commit. See [Evaluation methodology](#evaluation-methodology).
+> **Status: not run yet.** The full eval needs API keys and costs money, so the table stays `TBD` until `repolens eval` produces real numbers. Nothing here will be estimated.
 
 | Strategy | Recall@5 | Recall@10 | MRR | Answer pass rate | Groundedness (1–5) | Citation validity | Cost / question | p50 latency | p95 latency |
 |---|---|---|---|---|---|---|---|---|---|
@@ -99,7 +99,7 @@ RepoLens takes the opposite approach:
 | flow ("trace X across files") | TBD | TBD |
 | overview | TBD | TBD |
 
-**LLM judge calibration:** the judge agreed with hand grading on TBD / 20 answers.
+**LLM judge calibration:** the judge agreed with hand grading on TBD / 20 answers (run `repolens eval-calibrate`).
 
 **Key findings:** _(write 3–4 bullets once the numbers are in, e.g. which technique gave the largest jump, where the agent wins, and the cost multiple.)_
 
@@ -157,7 +157,7 @@ make dev                      # terminal 2: web app at http://localhost:8000
 
 ```bash
 cp .env.example .env          # add your keys
-docker compose up --build
+docker compose --profile app up --build   # postgres + web + worker
 ```
 
 Open http://localhost:8000, paste `https://github.com/pallets/click`, and ask a question once indexing finishes.
@@ -187,25 +187,30 @@ repolens ask psf/requests "How does Session.send pick a transport adapter?"
 repolens ask psf/requests "Trace requests.get() down to the socket" --mode agent --show-sources
 
 # Run the evaluation suite
+repolens eval --retrieval-only                     # Recall@k and MRR only: no LLM calls, no cost
 repolens eval --strategies baseline,ast,hybrid,hybrid_rerank,agent --yes
+repolens eval-calibrate                            # compare the LLM judge with your own grades
 
 # Other commands
+repolens db init              # create tables and indexes (safe to re-run)
 repolens repos                # list indexed repos
 repolens worker               # run the background indexer
-repolens serve                # run the web server
+make dev                      # run the web server with auto-reload
 ```
 
 ### HTTP API
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/repos` | `{"url": "https://github.com/owner/repo"}` → `{"repo_id", "status"}`; starts indexing if needed |
+| `POST` | `/api/repos` | `{"url": "https://github.com/owner/repo"}` → `{"repo_id", "slug", "status"}`. `200` if a ready index exists (one indexed in the last 24 hours is reused without contacting GitHub), `202` if an indexing job was queued |
 | `GET` | `/api/repos` | Recently indexed repos |
 | `GET` | `/api/repos/{id}` | Status, counts, progress |
 | `GET` | `/api/repos/{id}/events` | Server-Sent Events stream of indexing progress |
 | `POST` | `/api/repos/{id}/ask` | `{"question", "mode": "rag" \| "agent", "strategy"?}` → SSE stream of `stage`, `sources`, `tool`, `token`, `done`, `error` events |
 | `GET` | `/api/stats` | Usage, cost and latency aggregates |
 | `GET` | `/healthz` | Health check |
+
+Errors: `404` unknown repo, `409` asking before indexing finishes, `422` invalid URL, question or strategy (questions are at most 1,000 characters), `429` rate limited (with `Retry-After`), `503` daily budget reached. Interactive docs are at `/api/docs`.
 
 Example:
 
@@ -235,7 +240,9 @@ All settings come from environment variables (see [`.env.example`](.env.example)
 | `AGENT_MAX_STEPS` | `12` | Max tool-use rounds in agent mode |
 | `MAX_REPO_SIZE_MB` / `MAX_FILES` | `200` / `5000` | Indexing limits |
 | `DAILY_BUDGET_USD` | `5.00` | Refuse new questions once the day's spend passes this |
-| `RATE_LIMIT_ASK_PER_HOUR` | `30` | Per-visitor question limit |
+| `RATE_LIMIT_ASK_PER_HOUR` / `RATE_LIMIT_INDEX_PER_HOUR` | `30` / `5` | Per-visitor limits |
+| `TRUST_PROXY` | `false` | Use `X-Forwarded-For` for the client IP (only behind a proxy you control) |
+| `IP_HASH_SALT` | random per process | Salt for hashing client IPs in logs and rate limits |
 
 ---
 
@@ -243,7 +250,9 @@ All settings come from environment variables (see [`.env.example`](.env.example)
 
 Most RAG demos stop at "it seems to work". RepoLens measures it.
 
-**Dataset.** 100 questions over five repositories, each pinned to a commit. Every question has hand-verified **expected locations** (file + symbol or line range) and a **reference answer** written from reading the code. Questions are tagged `locate`, `explain`, `flow` (multi-file) or `overview`, and at least 10 avoid identifier names entirely to test pure semantic retrieval.
+**Dataset.** 100 questions over five repositories, each pinned to a commit: 32 `locate`, 41 `explain`, 22 `flow` (multi-file) and 5 `overview`. Every question has **expected locations** (file + symbol or line range) and a **reference answer**. Many questions describe behaviour without naming identifiers, to test semantic retrieval.
+
+The questions and reference answers were drafted by Claude while reading the source at the pinned commits. Every expected location is checked by a script (`scripts/check_datasets.py`) against the same AST chunker the index uses. A human review of the reference answers is still recommended; see [evals/README.md](evals/README.md).
 
 **Strategies.** An ablation in which each row adds exactly one idea:
 
@@ -262,7 +271,7 @@ Most RAG demos stop at "it seems to work". RepoLens measures it.
 - **Cost per question** and **p50 / p95 latency**.
 
 **Keeping the eval honest.**
-- The judge is **calibrated** against 20 hand-graded answers, and the agreement rate is reported.
+- The judge can be **calibrated** against 20 hand-graded answers (`repolens eval-calibrate`), and the agreement rate is reported.
 - Commits are pinned so results are reproducible.
 - **Training-data leakage** is a real risk with famous repos (the model may "know" Flask). The groundedness score and citation validation penalise answers not supported by the retrieved code.
 - Results are cached by question, strategy and config hash, so the suite is cheap to re-run after changes.
@@ -320,7 +329,8 @@ repolens/
 │   ├── observability/   # cost table, stage timers, query logging
 │   ├── evals/           # datasets, metrics, LLM judge, runner, reports
 │   └── web/             # FastAPI app, API + SSE, pages, templates, static
-├── evals/datasets/      # hand-checked eval questions (YAML, pinned commits)
+├── evals/datasets/      # eval questions (YAML, pinned commits); see evals/README.md
+├── scripts/             # check_datasets.py: verify expected locations without a database
 ├── tests/               # unit + integration tests, fakes, sample repo fixture
 ├── docs/HOW_IT_WORKS.md # step-by-step explanation of every concept and file
 ├── BUILD_PLAN.md        # the full build specification
@@ -335,12 +345,11 @@ What every file does is documented in [docs/HOW_IT_WORKS.md § Every file, expla
 
 ```bash
 make test-unit       # fast, no network, no API keys (fake embedder, reranker and LLM)
-make test            # unit + integration (needs Postgres from `make db-up`)
-RUN_LIVE=1 pytest -m live   # optional smoke test against the real APIs
+make test            # unit + integration (needs Postgres from `make db-up`; skipped without it)
 make lint            # ruff
 ```
 
-The integration tests index a small multi-language fixture repo into a real Postgres with pgvector, run retrieval, drive the agent loop with a scripted fake model, and exercise the HTTP API end to end, including streaming and rate limiting. CI runs everything on every push.
+The integration tests index a small multi-language fixture repo into a real Postgres with pgvector, run retrieval, drive the agent loop with a scripted fake model, and exercise the HTTP API end to end, including streaming and rate limiting. Security tests cover path escapes, a catastrophically backtracking regex and a prompt-injection file in the fixture repo. CI runs everything on every push.
 
 ---
 
@@ -348,11 +357,13 @@ The integration tests index a small multi-language fixture repo into a real Post
 
 The same Docker image runs both processes:
 
-- **Web:** `uvicorn repolens.web.app:create_app --factory --host 0.0.0.0 --port 8000`
+- **Web:** the image's default command, `uvicorn repolens.web.app:create_app --factory --host 0.0.0.0 --port 8000 --proxy-headers` (runs as a non-root user, with a `/healthz` healthcheck)
 - **Worker:** `repolens worker`
 - **Database:** managed PostgreSQL with the `vector` extension enabled
 
-On Render: create a PostgreSQL instance, a Web Service and a Background Worker from this repo, set the environment variables from `.env.example` (including a conservative `DAILY_BUDGET_USD`), run `repolens db init` once, and pre-index the demo repos.
+Locally, `docker compose --profile app up --build` runs the same setup (each service runs `repolens db init` first, which is idempotent).
+
+On Render: create a PostgreSQL instance, a Web Service and a Background Worker from this repo, set the environment variables from `.env.example` (including a conservative `DAILY_BUDGET_USD`, and `TRUST_PROXY=true` since Render sits behind a proxy), run `repolens db init` once, and pre-index the demo repos.
 
 ---
 
@@ -363,10 +374,10 @@ Indexed repositories are treated as **untrusted input**:
 - Only `https://github.com/<owner>/<repo>` URLs are accepted, checked with strict patterns.
 - `git` runs without a shell, with timeouts, no credential prompts, no submodules, no LFS, and the file protocol disabled. Clones go to a temporary directory that is always deleted.
 - Repository code is **never executed or imported**, only read as text. Symlinks are skipped, and likely secret files (`.env`, keys, certificates) are not indexed.
-- Agent tools are **read-only** and bounded (lines per read, matches per grep, regex length, files scanned). Paths are normalised and confined to the repo.
+- Agent tools are **read-only** and bounded (lines per read, matches per grep, regex length, files scanned, and a time limit that aborts runaway regexes). Paths are normalised and confined to the repo.
 - Prompts mark repository content as data, not instructions, to limit prompt injection. Because tools have no side effects, the worst case is a poor answer, and citation validation exposes it.
-- Model output is rendered as Markdown with raw HTML disabled.
-- Per-IP rate limits and a global daily spend cap protect the public deployment. API keys come only from environment variables.
+- Model output is rendered as Markdown with raw HTML disabled; streamed text is inserted with `textContent` only, and pages send a strict Content-Security-Policy.
+- Per-client rate limits and a global daily spend cap protect the public deployment. Client IPs are stored only as salted hashes. API keys come only from environment variables.
 
 ---
 
@@ -376,7 +387,7 @@ Indexed repositories are treated as **untrusted input**:
 - AST chunking supports Python, JavaScript, TypeScript, Go, Java and Rust; other languages use fixed-size windows.
 - Answers reflect source code only, not runtime behaviour, configuration in deployment, or issues and PR discussions.
 - Very large monorepos exceed the default limits.
-- The LLM judge is calibrated but still imperfect; retrieval metrics are the most objective numbers.
+- The LLM judge is imperfect even after calibration; retrieval metrics are the most objective numbers.
 - Rate limiting is in-memory, so it's per process.
 
 ---

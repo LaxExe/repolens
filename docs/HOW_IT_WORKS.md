@@ -283,7 +283,9 @@ Some questions span many files: *"Trace what happens from `requests.get()` to th
 4. Repeat. A typical run: `find_symbol("get")` → `read_file("src/requests/api.py", 1, 80)` → `read_file("src/requests/sessions.py", 500, 620)` → `search_code("adapter send request")` → `read_file("src/requests/adapters.py", 430, 520)`.
 5. When Claude has enough, it writes the final answer (`stop_reason = "end_turn"`).
 
-**Safety rails:** at most 12 steps and a total token budget. If either runs out, we tell Claude to answer with what it has. Every tool output has a size cap. Paths are checked so a tool can't read outside the repo.
+**Safety rails:** at most 12 steps and a total token budget. If either runs out, we send one more request with tools switched off (`tool_choice: none`) telling Claude to answer with what it has, and the answer is marked `budget_reached` so the UI can say it stopped early. Every tool output has a size cap. Paths are checked so a tool can't read outside the repo, and `grep_code` regexes run with a time limit, so a pattern that backtracks forever is simply stopped.
+
+**Strict tool schemas:** every tool argument is required, so Claude always sends a complete call. Where an argument is optional in spirit, a sentinel value means "use the default": `read_file` with `end_line: 0` reads up to 250 lines, and `grep_code` with an empty `path_prefix` searches the whole repo.
 
 **Evidence tracking:** every line range a tool returns is recorded as "evidence". Citations in the final answer are validated against it: if Claude cites lines it never read, the citation is marked invalid.
 
@@ -310,9 +312,15 @@ The links are **permalinks**: `github.com/owner/repo/blob/<commit-sha>/path#L10-
 ### The dataset
 
 100 questions across 5 well-known repos (Flask, FastAPI, Requests, Click, Express), each pinned to a specific commit. Every question has:
-- the **expected locations** (files, symbols or line ranges that contain the answer), checked by hand
+- the **expected locations** (files, symbols or line ranges that contain the answer)
 - a **reference answer** written by reading the code
-- a **category**: `locate` ("where is X?"), `explain` ("how does X work?"), `flow` ("trace X across files"), `overview`
+- a **category**: `locate` ("where is X?"), `explain` ("how does X work?"), `flow` ("trace X across files"), `overview`. The mix is 32 / 41 / 22 / 5
+
+The questions and reference answers were drafted by Claude while reading each repo at its pinned commit. `scripts/check_datasets.py` then checks every expected location against the same AST chunker the index uses, so a typo'd path or a symbol that doesn't exist is caught. The reference answers still deserve a human read before the numbers are treated as final.
+
+**How expected symbols become line ranges.** Before scoring, each expected symbol is looked up in the AST index (`queries.definition_ranges`), so `Session.send` becomes "lines 752–830 of sessions.py". Retrieval results are then matched by overlapping line ranges. This is fair to the `baseline` strategy, whose 60-line windows have no symbol names. For a large class stored as a header plus methods, the range covers the whole class.
+
+**Free iteration.** `repolens eval --retrieval-only` skips the LLM entirely and reports only Recall@k and MRR, so you can tune retrieval at zero cost.
 
 ### The strategies compared
 
@@ -335,7 +343,7 @@ Each row adds one idea, so the difference between neighbouring rows shows what t
 
 ### Trust but verify
 
-- The **judge is calibrated** against 20 hand-graded answers, and we report the agreement rate.
+- The **judge can be calibrated**: `repolens eval-calibrate` writes 20 answers to a file for you to grade, then `--score` reports how often the judge agreed with you.
 - **Training-data leakage**: famous repos may be in the model's training data, so it might "know" Flask without reading anything. Mitigations: pinned commits, the groundedness score (claims must match *cited* code), and including questions about recent details. Mentioning this in an interview shows maturity.
 
 ---
@@ -369,8 +377,8 @@ Each row adds one idea, so the difference between neighbouring rows shows what t
 | `repos` | repo at a specific commit | owner, name, commit_sha, status (`pending/indexing/ready/failed`), repo_map, counts, index cost |
 | `files` | indexed file | path, language, line_count, **content** (full text, used by agent tools) |
 | `chunks` | chunk | path, kind, symbol_name, parent_symbol, start/end line, content, embed_text, **search_tsv** (keyword index), **embedding** (vector), chunker (`ast` or `fixed`) |
-| `index_jobs` | indexing request | status (`queued/running/done/failed`), progress JSON, attempts, error |
-| `query_logs` | question asked | mode, strategy, answer, citations, retrieved chunks, tool calls, tokens, cost, per-stage ms, status |
+| `index_jobs` | indexing request | status (`queued/running/done/failed`), **chunkers** to build, progress JSON, attempts, error |
+| `query_logs` | question asked | mode, strategy, **model**, answer, citations, retrieved chunks, tool calls, tokens, cost, per-stage ms, status, salted hash of the client IP |
 
 Indexes: **HNSW** on `embedding` (vector search), **GIN** on `search_tsv` (keyword search), plus normal indexes for lookups by repo and symbol.
 
@@ -388,8 +396,10 @@ Indexes: **HNSW** on `embedding` (vector search), **GIN** on `search_tsv` (keywo
 | `pyproject.toml` | Project metadata, dependencies, the `repolens` command, ruff/pytest settings |
 | `.env.example` | Template for environment variables (API keys, database URL, limits). Copy to `.env` |
 | `.gitignore` | Keeps secrets, virtual environments and eval outputs out of git |
-| `Dockerfile` | Builds one container image used by both the web and worker processes |
-| `docker-compose.yml` | Runs Postgres + web + worker together locally with one command |
+| `Dockerfile` | Builds one container image used by both the web and worker processes: Python 3.12 slim + git, dependencies installed with `uv sync --frozen`, runs as a non-root user, with a health check |
+| `.dockerignore` | Keeps secrets, virtual environments, tests and caches out of the image |
+| `docker-compose.yml` | Postgres on its own (`make db-up`), or Postgres + web + worker with `docker compose --profile app up --build` |
+| `scripts/check_datasets.py` | Checks every expected location in the eval datasets against pinned checkouts, without a database or API keys |
 | `Makefile` | Shortcuts: `make dev`, `make test`, `make eval`… |
 | `.github/workflows/ci.yml` | On every push: lint and run tests against a real Postgres with pgvector |
 
@@ -400,7 +410,7 @@ Indexes: **HNSW** on `embedding` (vector search), **GIN** on `search_tsv` (keywo
 | `__init__.py` | Marks the package; holds the version number |
 | `config.py` | Reads all settings from environment variables into one typed `Settings` object: model names, limits, budgets. Change behaviour here, not in code |
 | `models.py` | Shared data shapes passed between modules: `RepoRef`, `FileRecord`, `Chunk`, `RetrievedChunk`, `Citation`, `Usage`, `Answer` |
-| `cli.py` | The `repolens` terminal command: `db init`, `index`, `search`, `ask`, `eval`, `worker`, `serve`, `repos` |
+| `cli.py` | The `repolens` terminal command: `db init`, `repos`, `index`, `search`, `ask`, `eval`, `eval-calibrate`, `worker` (the web server runs with `make dev` / uvicorn) |
 | `worker.py` | Background process: picks up queued indexing jobs from the database one at a time, runs them, reports progress, retries on temporary errors |
 
 ### `src/repolens/db/` — database
@@ -409,7 +419,7 @@ Indexes: **HNSW** on `embedding` (vector search), **GIN** on `search_tsv` (keywo
 |---|---|
 | `schema.sql` | Creates the tables and indexes from §10. Safe to run repeatedly |
 | `connection.py` | Manages a pool of database connections, registers the vector type, and runs `schema.sql` on `repolens db init` |
-| `queries.py` | Every SQL statement in the project, each wrapped in a typed Python function (e.g. `vector_search(repo_id, vector, limit)`). Keeping SQL in one place makes it easy to review and test |
+| `queries.py` | Every SQL statement in the project, each wrapped in a typed Python function (e.g. `vector_search(repo_id, vector, limit)`, or `definition_ranges`, which the evals use to turn a symbol into line ranges). Keeping SQL in one place makes it easy to review and test |
 
 ### `src/repolens/ingest/` — getting code in
 
@@ -418,7 +428,7 @@ Indexes: **HNSW** on `embedding` (vector search), **GIN** on `search_tsv` (keywo
 | `github.py` | Validates GitHub URLs, fetches repo metadata, resolves the commit SHA, and safely shallow-clones into a temporary folder that's always cleaned up |
 | `file_filter.py` | Walks the clone and decides which files to index; skips junk, binaries, huge files, symlinks and likely secrets |
 | `languages.py` | Maps file extensions to languages and lists which tree-sitter node types count as functions, classes and methods in each language |
-| `ast_chunker.py` | The smart chunker: parses code with tree-sitter and cuts at function/class/method boundaries, recording names, signatures and line ranges, and adds the contextual header |
+| `ast_chunker.py` | The smart chunker: parses code with tree-sitter and cuts at function/class/method boundaries, recording names, signatures and line ranges, and adds the contextual header. In JavaScript it also recognises `const f = () => {}` and CommonJS assignments like `app.handle = function () {}` (stored as symbol `handle` with parent `app`) |
 | `fixed_chunker.py` | The simple chunker: 60-line windows with 15 lines of overlap. Used as the eval baseline and as a fallback for unsupported languages; also splits markdown by headings |
 | `repo_map.py` | Builds the short project overview (folder tree + key symbols + README start) included in prompts |
 | `pipeline.py` | Runs one full indexing job: validate → metadata → resolve SHA → cache check → clone → filter → chunk → embed → store, with progress reporting |
@@ -449,7 +459,7 @@ Indexes: **HNSW** on `embedding` (vector search), **GIN** on `search_tsv` (keywo
 
 | File | What it does |
 |---|---|
-| `llm.py` | A thin wrapper around the Anthropic SDK: streaming, tool-use calls, structured output, usage/cost capture, refusal handling, error mapping |
+| `llm.py` | A thin wrapper around the Anthropic SDK: streaming, tool-use calls, structured output, usage/cost capture, refusal handling, and error mapping (rate limits and overloads are retryable; missing credentials give a clear message) |
 | `prompts.py` | All the prompt text (RAG system prompt, agent system prompt, judge prompt) in one place, so it's easy to iterate on |
 | `context_builder.py` | Formats retrieved chunks with line numbers and file grouping, within a token budget |
 | `citations.py` | Finds `[path:start-end]` citations in answers, checks them against evidence, builds GitHub permalinks, and renders the answer as safe HTML |
@@ -474,22 +484,22 @@ Indexes: **HNSW** on `embedding` (vector search), **GIN** on `search_tsv` (keywo
 
 | File | What it does |
 |---|---|
-| `dataset.py` | Loads the YAML question sets and checks they're valid (e.g. expected files exist) |
+| `dataset.py` | Loads the YAML question sets and validates them (full 40-character commit SHA, unique ids, known categories, sane line ranges). Whether expected files and symbols really exist is checked by `scripts/check_datasets.py` and, at run time, by the runner's warnings |
 | `metrics.py` | Computes Recall@k, MRR, citation validity and latency percentiles |
 | `judge.py` | Asks Claude to grade answers against reference answers, returning a structured score |
-| `runner.py` | Runs every question with every strategy (in parallel, with caching so re-runs are cheap) and collects results |
+| `runner.py` | Makes sure each repo is indexed at its pinned commit, resolves expected symbols to line ranges, then runs every question with every strategy (in parallel, with an on-disk cache so re-runs are cheap). `--retrieval-only` skips the LLM |
 | `report.py` | Writes the comparison table and analysis as markdown and JSON |
 
 ### `src/repolens/web/` — the website
 
 | File | What it does |
 |---|---|
-| `app.py` | Creates the FastAPI app, connects the database on startup, serves static files and templates, adds logging |
-| `api.py` | JSON and streaming endpoints: submit a repo, check indexing progress, ask a question (streamed), stats, health check |
+| `app.py` | The app factory (`create_app`): opens the database pool on startup, serves static files and templates, gives each request an id, adds security headers (a strict Content-Security-Policy), and logs one line per request |
+| `api.py` | JSON and streaming endpoints: submit a repo (reusing an index from the last 24 hours without calling GitHub), check indexing progress, ask a question (streamed), stats, health check. Logs one line per finished or failed question |
 | `pages.py` | Serves the HTML pages: home, repo chat, stats |
-| `sse.py` | Helpers to format Server-Sent Events and keep the stream alive |
+| `sse.py` | Formats Server-Sent Events, and runs the (blocking) answer generators in a background thread so the server stays responsive, sending a keep-alive comment every 15 seconds |
 | `schemas.py` | Pydantic models that validate request bodies (e.g. a question must be 1–1,000 characters) |
-| `rate_limit.py` | Per-visitor request limits and the daily budget guard |
+| `rate_limit.py` | Per-visitor token-bucket limits (separate for asking and indexing), keyed by a salted hash of the IP, plus the daily budget guard. In-memory, so per process |
 | `templates/base.html` | Shared page layout (header, styles, scripts) |
 | `templates/index.html` | Home page: paste a URL, example repos, recently indexed repos |
 | `templates/repo.html` | The main screen: indexing progress, then the chat with mode toggle, live agent steps, sources and citations |
@@ -501,31 +511,42 @@ Indexes: **HNSW** on `embedding` (vector search), **GIN** on `search_tsv` (keywo
 
 | File | What it does |
 |---|---|
-| `datasets/*.yaml` | Hand-checked questions, expected locations and reference answers, one file per repo, each pinned to a commit |
+| `datasets/*.yaml` | Questions, expected locations and reference answers, one file per repo, each pinned to a commit |
+| `README.md` | How the datasets were made and how to run the evals |
 | `results/` | Generated reports (not committed, except the one quoted in the README) |
 
 ### `tests/` — automated tests
 
 | File | What it does |
 |---|---|
-| `conftest.py` | Shared test setup: test settings (fake embedder/reranker), a test database, a pre-indexed sample repo |
-| `fakes.py` | A fake Claude client that returns scripted answers and tool calls, so the agent loop is tested without API calls |
-| `fixtures/sample_repo/` | A tiny Python + JavaScript project used as the test subject |
+| `conftest.py` | Shared test setup: test settings (fake embedder/reranker), a separate test database, a fake GitHub clone, a pre-indexed sample repo, a fake LLM |
+| `fakes.py` | A fake Claude client that returns scripted answers, tool calls and judge verdicts, so nothing calls a real API |
+| `fixtures/sample_repo/` | A tiny Python + JavaScript project used as the test subject. `docs/NOTES.md` contains a prompt-injection attempt for the security tests |
 | `unit/test_github.py` | URL validation: good URLs pass, malicious ones fail |
 | `unit/test_file_filter.py` | Binaries, symlinks, lockfiles and secret files are skipped |
-| `unit/test_ast_chunker.py` | Functions, classes and methods become correct chunks with correct line numbers |
+| `unit/test_ast_chunker.py` | Functions, classes, methods and JavaScript function assignments become correct chunks with correct line numbers |
 | `unit/test_fixed_chunker.py` | Window sizes, overlap and markdown sections |
+| `unit/test_repo_map.py` | The repo map's tree, key definitions and size cap |
 | `unit/test_tokenize.py` | `getUserByID` → `get user by id`; stopwords removed |
 | `unit/test_fusion.py` | RRF math matches a hand calculation |
 | `unit/test_context_builder.py` | Token budget respected; chunks never cut in half |
 | `unit/test_citations.py` | Citations parsed, validated and linked correctly |
-| `unit/test_agent_tools.py` | Tools return the right content; `../` path tricks and slow regexes are blocked |
-| `unit/test_metrics.py` | Recall@k and MRR on small hand-made examples |
+| `unit/test_agent_tools.py` | Path normalisation blocks `../` tricks; tool schemas are strict |
 | `unit/test_costs.py` | Token-to-dollar math |
-| `integration/test_index_pipeline.py` | Indexes the sample repo into a real Postgres; checks files, chunks and the cache hit |
+| `unit/test_llm_errors.py` | Missing credentials become a clear, non-retryable error |
+| `unit/test_eval_metrics.py` | Recall@k, MRR and percentiles on small hand-made examples |
+| `unit/test_eval_datasets.py` | The shipped datasets load; malformed ones are rejected |
+| `unit/test_web_helpers.py` | SSE formatting and keep-alives, token-bucket refill, `X-Forwarded-For` handling, IP hashing |
+| `integration/test_db.py` | Schema, job queue and query helpers against a real Postgres |
+| `integration/test_index_pipeline.py` | Indexes the sample repo; checks files, chunks and the cache hit |
 | `integration/test_retrieval.py` | Real searches return the expected chunk near the top |
+| `integration/test_answerer.py` | RAG answers stream, cite, refuse and respect the budget |
 | `integration/test_agent_runner.py` | The agent loop with the fake LLM: tools run, evidence is tracked, budgets are enforced |
-| `integration/test_api.py` | The web API end to end: submit, index, ask, parse the stream, rate limiting |
+| `integration/test_eval_runner.py` | The eval harness end to end: retrieval-only runs, judged runs, caching, reports |
+| `integration/test_api.py` | The web API end to end: submit, index, ask, parse the stream, validation errors, rate limits, budget guard, pages |
+| `integration/test_security.py` | Runaway regexes are stopped, `read_file` can't escape the repo, and the prompt-injection file causes no side effects |
+
+Integration tests need Postgres (`make db-up`); without it they are skipped, not failed.
 
 ---
 
@@ -562,7 +583,7 @@ Embeddings capture meaning but are fuzzy on exact identifiers; keyword search is
 Search compares precomputed vectors, which is fast but shallow. A cross-encoder reads the question and chunk together, which is slower but more precise. Running it only on 40 candidates gives most of the precision at low cost.
 
 **"How do you know the answers are correct?"**
-A hand-checked 100-question eval with retrieval metrics, a calibrated LLM judge, and citation validation in code. Plus pinned commits for reproducibility.
+A 100-question eval with script-checked expected locations, retrieval metrics, an LLM judge you can calibrate against your own grades, and citation validation in code. Plus pinned commits for reproducibility.
 
 **"When would you use the agent instead of RAG?"**
 Multi-hop "flow" questions where the answer spans files. The eval shows the accuracy gain and cost multiple per category, which supports routing by question type.

@@ -1,3 +1,6 @@
+# Local development: `docker compose up -d postgres` (or `make db-up`) for the database only.
+# Everything: `docker compose up --build` -> http://localhost:8000
+# API keys and settings come from .env (copy .env.example).
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -14,6 +17,37 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
+  web:
+    build: .
+    profiles: ["app"]
+    # Create the schema (idempotent), then serve.
+    command: ["sh", "-c", "repolens db init && exec uvicorn repolens.web.app:create_app --factory --host 0.0.0.0 --port 8000"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://repolens:repolens@postgres:5432/repolens
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build: .
+    profiles: ["app"]
+    command: ["sh", "-c", "repolens db init && exec repolens worker"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://repolens:repolens@postgres:5432/repolens
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   pgdata:
