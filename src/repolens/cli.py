@@ -125,7 +125,9 @@ def index(
 def search(
     repo: str = typer.Argument(..., help="Repo id, owner/name or URL."),
     question: str = typer.Argument(...),
-    strategy: str = typer.Option("hybrid_rerank", help="baseline | ast | hybrid | hybrid_rerank"),
+    strategy: str = typer.Option(
+        "", help="baseline | ast | hybrid | hybrid_rerank (default: DEFAULT_STRATEGY)"
+    ),
     top_k: int = typer.Option(8, help="How many results."),
 ) -> None:
     """Show what retrieval returns for a question, with the rank from each stage."""
@@ -170,7 +172,9 @@ def ask(
     repo: str = typer.Argument(..., help="Repo id, owner/name or URL."),
     question: str = typer.Argument(...),
     mode: str = typer.Option("rag", help="rag | agent"),
-    strategy: str = typer.Option("hybrid_rerank", help="Retrieval strategy for rag mode."),
+    strategy: str = typer.Option(
+        "", help="Retrieval strategy for rag mode (default: DEFAULT_STRATEGY)."
+    ),
     show_sources: bool = typer.Option(False, "--show-sources", help="List retrieved chunks."),
 ) -> None:
     """Ask a question and stream the answer with validated citations."""
