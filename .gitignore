@@ -12,3 +12,8 @@ evals/results/*
 !evals/results/.gitkeep
 .DS_Store
 .claude/
+.vercel
+web/node_modules/
+web/.next/
+web/out/
+web/.env*.local

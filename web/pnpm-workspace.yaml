@@ -1,0 +1,2 @@
+minimumReleaseAgeExclude:
+  - '@vercel/config@0.15.2'

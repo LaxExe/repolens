@@ -7,3 +7,5 @@
 evals/results/cache
 tests
 docs
+web
+.vercel
