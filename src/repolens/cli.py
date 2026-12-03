@@ -16,7 +16,7 @@ from rich.console import Console
 from rich.table import Table
 
 from repolens.db import queries
-from repolens.db.connection import connection, init_db
+from repolens.db.connection import SchemaMismatch, connection, init_db
 from repolens.ingest.github import parse_github_url
 
 app = typer.Typer(help="RepoLens: ask questions about any GitHub repo.", no_args_is_help=True)
@@ -33,9 +33,17 @@ def _setup_logging(verbose: bool = False) -> None:
 
 
 @db_app.command("init")
-def db_init() -> None:
+def db_init(
+    reset: bool = typer.Option(
+        False, "--reset", help="Drop all RepoLens tables first (deletes indexed repos)."
+    ),
+) -> None:
     """Create the database extension, tables and indexes (safe to re-run)."""
-    init_db()
+    try:
+        init_db(reset=reset)
+    except SchemaMismatch as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from None
     console.print("[green]Database initialised.[/green]")
 
 

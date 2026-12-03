@@ -18,27 +18,34 @@ class Settings(BaseSettings):
 
     # --- required for real use (tests use fakes and don't need keys) ---
     database_url: str = "postgresql://repolens:repolens@localhost:5432/repolens"
-    anthropic_api_key: str | None = None
-    voyage_api_key: str | None = None
+    gemini_api_key: str | None = None  # env GEMINI_API_KEY (the default provider)
+    anthropic_api_key: str | None = None  # only for LLM_PROVIDER=anthropic
+    voyage_api_key: str | None = None  # only for the voyage embedder or reranker
 
     # --- optional ---
     github_token: str | None = None
 
     # --- models ---
-    llm_model: str = "claude-opus-5-5"
+    # Defaults are Google's cheapest current models: gemini-3.1-flash-lite for answers and
+    # gemini-embedding-2 for vectors. Set LLM_PROVIDER=anthropic and LLM_MODEL=claude-... to
+    # use Claude instead.
+    llm_provider: Literal["gemini", "anthropic"] = "gemini"
+    llm_model: str = "gemini-3.1-flash-lite"
     llm_effort_rag: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     llm_effort_agent: Literal["low", "medium", "high", "xhigh", "max"] = "high"
-    judge_model: str = "claude-opus-5-5"
-    embedding_provider: Literal["voyage", "local", "fake"] = "voyage"
-    embedding_model: str = "voyage-code-3"
-    embedding_dim: int = 1024
+    judge_model: str = "gemini-3.1-flash-lite"
+    embedding_provider: Literal["gemini", "voyage", "local", "fake"] = "gemini"
+    embedding_model: str = "gemini-embedding-2"
+    # Changing the dimension means re-creating the tables: `repolens db init --reset`.
+    embedding_dim: int = 768
     local_embedding_model: str = "jinaai/jina-embeddings-v2-base-code"
-    rerank_provider: Literal["voyage", "local", "none", "fake"] = "voyage"
+    rerank_provider: Literal["voyage", "local", "none", "fake"] = "none"
     rerank_model: str = "rerank-2.5"
     local_rerank_model: str = "BAAI/bge-reranker-base"
 
     # --- retrieval ---
-    default_strategy: str = "hybrid_rerank"
+    # "hybrid" because the default setup has no reranker (RERANK_PROVIDER=none).
+    default_strategy: str = "hybrid"
     candidates_per_retriever: int = 40
     rerank_input: int = 40
     final_top_k: int = 8

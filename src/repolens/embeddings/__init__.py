@@ -21,6 +21,10 @@ def get_embedder() -> Embedder:
         from repolens.embeddings.local import LocalEmbedder
 
         return LocalEmbedder(settings.local_embedding_model)
+    if settings.embedding_provider == "gemini":
+        from repolens.embeddings.gemini import GeminiEmbedder
+
+        return GeminiEmbedder(settings.embedding_model, settings.embedding_dim)
     from repolens.embeddings.voyage import VoyageEmbedder
 
     return VoyageEmbedder(settings.embedding_model, settings.embedding_dim)

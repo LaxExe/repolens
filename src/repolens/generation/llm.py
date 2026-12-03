@@ -1,4 +1,6 @@
-"""A thin wrapper around the Anthropic SDK, so the rest of the code never touches it directly.
+"""The LLM interface, plus its Anthropic implementation (Gemini lives in `gemini_llm.py`).
+
+A thin wrapper around the Anthropic SDK, so the rest of the code never touches it directly.
 
 What it handles:
 - streaming text answers (RAG mode) and single tool-use steps (agent mode)
@@ -229,15 +231,21 @@ class AnthropicLLM:
 
 
 _override: LLMClient | None = None
-_default: AnthropicLLM | None = None
+_default: LLMClient | None = None
 
 
 def get_llm() -> LLMClient:
+    """The configured client: Gemini (`LLM_PROVIDER=gemini`, the default) or Anthropic."""
     global _default
     if _override is not None:
         return _override
     if _default is None:
-        _default = AnthropicLLM()
+        if get_settings().llm_provider == "gemini":
+            from repolens.generation.gemini_llm import GeminiLLM
+
+            _default = GeminiLLM()
+        else:
+            _default = AnthropicLLM()
     return _default
 
 

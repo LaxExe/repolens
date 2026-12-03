@@ -2,7 +2,7 @@
 
 **Ask questions about any public GitHub repository and get answers that cite the exact lines of code.**
 
-Paste a repo URL, wait for it to index, and ask things like *"How does authentication work?"* or *"Trace what happens from `requests.get()` to the bytes being sent."* RepoLens finds the relevant code with hybrid search and reranking, then answers with Claude. Every claim links to the file and line range on GitHub, pinned to the exact commit that was indexed.
+Paste a repo URL, wait for it to index, and ask things like *"How does authentication work?"* or *"Trace what happens from `requests.get()` to the bytes being sent."* RepoLens finds the relevant code with hybrid search, then answers with an LLM: Google's low-cost `gemini-3.1-flash-lite` by default, or Claude if you switch providers. Every claim links to the file and line range on GitHub, pinned to the exact commit that was indexed.
 
 It's built as an applied **RAG and AI engineering** project: code-aware chunking with tree-sitter, hybrid vector + keyword retrieval, a reranker, an autonomous agent mode, and an evaluation harness that measures what each technique is actually worth.
 
@@ -61,11 +61,11 @@ RepoLens takes the opposite approach:
 - 🔀 **Hybrid search**: pgvector semantic search + Postgres full-text search with code-identifier splitting
 - 🧮 **Reciprocal Rank Fusion** to merge result lists
 - 🎯 **Cross-encoder reranking** of the top candidates
-- 💬 **Streaming answers** from Claude with `[path:start-end]` citations
+- 💬 **Streaming answers** with `[path:start-end]` citations
 - ✅ **Citation validation**: each citation is checked against the code the model was shown; valid ones become GitHub permalinks, invalid ones are flagged
 
 **Agent mode**
-- 🤖 Claude explores the repo with read-only tools: `search_code`, `read_file`, `list_directory`, `find_symbol`, `grep_code`
+- 🤖 The model explores the repo with read-only tools: `search_code`, `read_file`, `list_directory`, `find_symbol`, `grep_code`
 - 👀 Each tool call is streamed to the UI live
 - 🧱 Step and token budgets, output caps, and evidence tracking for citations
 
@@ -86,8 +86,8 @@ RepoLens takes the opposite approach:
 |---|---|---|---|---|---|---|---|---|---|
 | `baseline` (fixed chunks, vector only) | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
 | `ast` (tree-sitter chunks, vector only) | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
-| `hybrid` (+ keyword search, RRF) | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
-| `hybrid_rerank` (+ reranker) — **default** | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
+| `hybrid` (+ keyword search, RRF) — **default** | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
+| `hybrid_rerank` (+ reranker) | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
 | `agent` (tool-using agent) | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
 
 **By question category (pass rate)**
@@ -110,22 +110,22 @@ RepoLens takes the opposite approach:
 ```
                  ┌─────────────────────────── INDEXING (worker) ───────────────────────────┐
  GitHub URL ─► validate ─► resolve commit ─► cached? ─► shallow clone ─► filter files
-                ─► tree-sitter chunking ─► repo map ─► embed (voyage-code-3)
+                ─► tree-sitter chunking ─► repo map ─► embed (gemini-embedding-2)
                 ─► Postgres: files + chunks + vectors (HNSW) + full-text (GIN)
 
                  ┌─────────────────────────── ASKING (web) ────────────────────────────────┐
  Question ─► RAG:   vector search ─┐
-                    keyword search ─┴─► RRF ─► rerank ─► top 8 chunks ─► Claude (streamed)
+                    keyword search ─┴─► RRF ─► rerank ─► top 8 chunks ─► LLM (streamed)
                                                                ─► validate citations ─► answer
-          └► Agent: Claude ⇄ tools (search_code / read_file / list_directory / find_symbol / grep_code)
+          └► Agent: LLM ⇄ tools (search_code / read_file / list_directory / find_symbol / grep_code)
                                                                ─► validate citations ─► answer
 ```
 
 1. **Indexing.** The repo is shallow-cloned at one commit. Junk (dependencies, build output, lockfiles, binaries, secrets) is filtered out. tree-sitter parses each file, and the code is cut into one chunk per function, method or class, each with a header naming its file, symbol and signature. Chunks are embedded with a code-specific embedding model and stored in PostgreSQL alongside a full-text index and the full file contents.
 2. **Retrieval.** A question is searched two ways: by meaning (vector similarity) and by words (full-text search, with identifiers like `getUserById` split into `get user by id`). The two ranked lists are merged with Reciprocal Rank Fusion, and a cross-encoder reranker picks the best 8.
-3. **Generation.** The chunks are shown to Claude with line numbers, together with a short repo map. Claude must cite every claim as `[path:start-end]`. The answer streams to the browser.
+3. **Generation.** The chunks are shown to the model with line numbers, together with a short repo map. The model must cite every claim as `[path:start-end]`. The answer streams to the browser.
 4. **Verification.** Citations are parsed and checked against the code the model actually saw, then rendered as permalinks to GitHub.
-5. **Agent mode.** For multi-file questions, Claude instead drives a loop of read-only tools (search, open files, find definitions, grep) within a step budget, then answers. Citations are validated against the lines it actually read.
+5. **Agent mode.** For multi-file questions, the model instead drives a loop of read-only tools (search, open files, find definitions, grep) within a step budget, then answers. Citations are validated against the lines it actually read.
 
 A full beginner-friendly explanation of every concept and every file is in **[docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md)**.
 
@@ -138,14 +138,14 @@ A full beginner-friendly explanation of every concept and every file is in **[do
 - Python 3.12+ and [uv](https://docs.astral.sh/uv/)
 - Docker (for PostgreSQL with pgvector)
 - `git`
-- API keys: [Anthropic](https://console.anthropic.com/) (Claude) and [Voyage AI](https://www.voyageai.com/) (embeddings and reranking)
+- A [Gemini API key](https://aistudio.google.com/apikey) (answers and embeddings; the free tier is enough to try it). Optional: an [Anthropic](https://console.anthropic.com/) key to answer with Claude, and a [Voyage AI](https://www.voyageai.com/) key for reranking
 
 ### Run locally
 
 ```bash
 git clone https://github.com/<your-username>/repolens.git
 cd repolens
-cp .env.example .env          # then add your ANTHROPIC_API_KEY and VOYAGE_API_KEY
+cp .env.example .env          # then set GEMINI_API_KEY=... in .env (never commit it)
 make setup                    # uv sync
 make db-up                    # start Postgres + pgvector in Docker
 make db-init                  # create tables and indexes
@@ -193,6 +193,7 @@ repolens eval-calibrate                            # compare the LLM judge with 
 
 # Other commands
 repolens db init              # create tables and indexes (safe to re-run)
+repolens db init --reset      # drop and recreate them (after changing EMBEDDING_DIM)
 repolens repos                # list indexed repos
 repolens worker               # run the background indexer
 make dev                      # run the web server with auto-reload
@@ -228,14 +229,16 @@ All settings come from environment variables (see [`.env.example`](.env.example)
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | — | Claude API key |
-| `VOYAGE_API_KEY` | — | Voyage AI key for embeddings and reranking |
+| `GEMINI_API_KEY` | — | Google Gemini API key (answers and embeddings) |
+| `LLM_PROVIDER` | `gemini` | `gemini` or `anthropic` |
+| `ANTHROPIC_API_KEY` | — | Only for `LLM_PROVIDER=anthropic` |
+| `VOYAGE_API_KEY` | — | Only for the Voyage embedder or reranker |
 | `DATABASE_URL` | local Docker Postgres | PostgreSQL connection string |
-| `LLM_MODEL` | `claude-opus-5-5` | Model used for answers and the agent |
-| `LLM_EFFORT_RAG` / `LLM_EFFORT_AGENT` | `medium` / `high` | Reasoning effort, a cost vs. thoroughness tradeoff |
-| `EMBEDDING_PROVIDER` / `EMBEDDING_MODEL` | `voyage` / `voyage-code-3` | `local` runs an open-source model instead |
-| `RERANK_PROVIDER` | `voyage` | `local`, `none` or `voyage` |
-| `DEFAULT_STRATEGY` | `hybrid_rerank` | Retrieval strategy for RAG mode |
+| `LLM_MODEL` / `JUDGE_MODEL` | `gemini-3.1-flash-lite` | Model used for answers, the agent and the eval judge (with Anthropic, e.g. `claude-haiku-5-5`) |
+| `LLM_EFFORT_RAG` / `LLM_EFFORT_AGENT` | `medium` / `high` | Reasoning effort (Gemini thinking level), a cost vs. thoroughness tradeoff |
+| `EMBEDDING_PROVIDER` / `EMBEDDING_MODEL` / `EMBEDDING_DIM` | `gemini` / `gemini-embedding-2` / `768` | Also `voyage` or `local`. Changing the size needs `repolens db init --reset` |
+| `RERANK_PROVIDER` | `none` | `none`, `local` or `voyage` |
+| `DEFAULT_STRATEGY` | `hybrid` | Retrieval strategy for RAG mode (`hybrid_rerank` once a reranker is set) |
 | `FINAL_TOP_K` | `8` | Chunks given to the model |
 | `AGENT_MAX_STEPS` | `12` | Max tool-use rounds in agent mode |
 | `MAX_REPO_SIZE_MB` / `MAX_FILES` | `200` / `5000` | Indexing limits |
@@ -298,7 +301,7 @@ Cross-encoders are accurate but slower. Cheap retrieval narrows the field first,
 A method body alone often doesn't mention its file or class. Prepending repo, path, symbol and signature before embedding gives the models that context.
 
 **Our own agent loop instead of a framework or hosted agent.**
-Writing the loop directly on the Anthropic Messages API keeps tools local to our database and gives full control over step budgets, logging, evidence tracking and fair comparison with RAG. Hosted options such as Anthropic's Managed Agents were considered; they'd make sense if the agent needed a sandbox to run code.
+Writing the loop ourselves (on the Gemini or Anthropic API, behind one small interface) keeps tools local to our database and gives full control over step budgets, logging, evidence tracking and fair comparison with RAG. Hosted options such as Anthropic's Managed Agents were considered; they'd make sense if the agent needed a sandbox to run code.
 
 **Citations validated in code.**
 Asking a model to cite is not enough, because models can produce plausible-looking references. Validating citations against the evidence turns "trust me" into something checkable, and gives us a metric.
@@ -322,9 +325,9 @@ repolens/
 │   ├── config.py, models.py, cli.py, worker.py
 │   ├── db/              # schema.sql, connection pool, all SQL queries
 │   ├── ingest/          # GitHub clone, file filtering, tree-sitter + fixed chunkers, repo map, pipeline
-│   ├── embeddings/      # Voyage, local and fake embedders
+│   ├── embeddings/      # Gemini, Voyage, local and fake embedders
 │   ├── retrieval/       # tokenizer, vector + keyword search, RRF, reranker, strategies, retriever
-│   ├── generation/      # Claude client, prompts, context builder, citations, RAG answerer
+│   ├── generation/      # Gemini and Claude clients, prompts, context builder, citations, RAG answerer
 │   ├── agent/           # read-only tools and the agent loop
 │   ├── observability/   # cost table, stage timers, query logging
 │   ├── evals/           # datasets, metrics, LLM judge, runner, reports
@@ -406,7 +409,7 @@ Indexed repositories are treated as **untrusted input**:
 
 ## Tech stack
 
-**Python 3.12** · **FastAPI** · **PostgreSQL 16 + pgvector** · **psycopg 3** · **tree-sitter** · **Anthropic Claude** (`anthropic` SDK) · **Voyage AI** (`voyage-code-3`, reranker) · **Jinja2** · **Typer + Rich** · **pytest** · **ruff** · **Docker** · **GitHub Actions** · **Render**
+**Python 3.12** · **FastAPI** · **PostgreSQL 16 + pgvector** · **psycopg 3** · **tree-sitter** · **Google Gemini** (`google-genai` SDK: `gemini-3.1-flash-lite`, `gemini-embedding-2`) · optional **Anthropic Claude** and **Voyage AI** · **Jinja2** · **Typer + Rich** · **pytest** · **ruff** · **Docker** · **GitHub Actions** · **Render**
 
 ---
 

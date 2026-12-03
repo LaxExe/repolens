@@ -33,10 +33,10 @@ Then you ask: *"Where does Flask match a URL to a view function?"* RepoLens:
 
 5. **Finds** the most relevant pieces of code, using meaning (embeddings) and exact words (keyword search).
 6. **Re-sorts** them with a more careful model (the "reranker").
-7. **Sends** the best pieces plus your question to Claude.
+7. **Sends** the best pieces plus your question to an LLM (Google's `gemini-3.1-flash-lite` by default; Claude is an option).
 8. **Streams back** an answer where every claim points to exact lines, like `[src/flask/app.py:870-905]`, linked to GitHub.
 
-In **agent mode**, Claude explores the repo itself instead of steps 5–7: it searches, opens files and follows function calls across files, the way a developer would.
+In **agent mode**, the model explores the repo itself instead of steps 5–7: it searches, opens files and follows function calls across files, the way a developer would.
 
 ---
 
@@ -44,7 +44,7 @@ In **agent mode**, Claude explores the repo itself instead of steps 5–7: it se
 
 **RAG = Retrieval-Augmented Generation.**
 
-- **Generation**: a large language model (LLM) like Claude writes text.
+- **Generation**: a large language model (LLM) such as Gemini or Claude writes text.
 - **Retrieval**: before it writes, we look up relevant information and hand it over.
 - **Augmented**: the model's answer is improved ("augmented") by that information.
 
@@ -85,7 +85,7 @@ When a compiler reads code, it turns it into a tree: "this file contains a class
 LLMs read text in pieces called tokens, roughly ¾ of a word, or about 4 characters of English. Prices and limits are measured in tokens. We estimate tokens as `characters / 4`.
 
 **Embedding**
-A list of numbers (here, 1,024 of them) that represents the *meaning* of a piece of text. An **embedding model** (we use Voyage AI's `voyage-code-3`, built for code) produces it. Texts with similar meaning get similar vectors, even with different words: "check user password" and `def verify_credentials(...)` end up close together.
+A list of numbers (here, 768 of them) that represents the *meaning* of a piece of text. An **embedding model** (by default Google's `gemini-embedding-2`; Voyage AI's code model is an option) produces it. Texts with similar meaning get similar vectors, even with different words: "check user password" and `def verify_credentials(...)` end up close together.
 
 **Vector / vector space**
 An embedding is a vector: a point in a 1,024-dimensional space. You can't picture 1,024 dimensions, but the 2-D intuition works: similar things are close together on a map.
@@ -148,7 +148,7 @@ Using an LLM to grade answers against a reference answer. It's fast and scalable
 If the start of a prompt is identical across requests, the API can reuse its earlier processing and charge about 10% for those tokens. In agent mode, every step resends the same system prompt and tool list, so caching cuts cost significantly.
 
 **Effort**
-A setting on the Claude API that trades thoroughness against cost and speed. We use `medium` for RAG answers (the code is already provided) and `high` for the agent (it has to plan an investigation).
+A setting that trades thoroughness against cost and speed (on Gemini it becomes the *thinking level*; on Claude, the `effort` parameter). We use `medium` for RAG answers (the code is already provided) and `high` for the agent (it has to plan an investigation).
 
 ---
 
@@ -209,8 +209,8 @@ A short overview: the folder tree, the main symbols in key files, and the top of
 **Step 10 — Prepare keyword search** (`retrieval/tokenize.py`)
 For each chunk we build search text with identifiers split (`invoke_callback` → `invoke_callback invoke callback`). Path and symbol words get higher weight than words in the body.
 
-**Step 11 — Embed** (`embeddings/voyage.py`)
-We send chunks in batches to Voyage AI and get back one 1,024-number vector per chunk. We count tokens to track cost.
+**Step 11 — Embed** (`embeddings/gemini.py`)
+We send chunks in batches of up to 100 to Gemini's `gemini-embedding-2`, each prefixed with `title: none | text:` (Google's recommended document format), and get back one 768-number vector per chunk, which we normalise to length 1. The API doesn't report token counts for embeddings, so we estimate them for cost tracking.
 
 **Step 12 — Store** (`db/queries.py`)
 In one database transaction, we save the files (with their full text, so the agent can read them later), the chunks, their vectors, their keyword-search data, and the repo map. The repo is marked `ready`.
@@ -226,8 +226,8 @@ Example: *"How does click convert option values to Python types?"*
 **Step 1 — Guard rails** (`web/rate_limit.py`)
 Has this visitor asked too many questions this hour? Has the app spent its daily budget? If so, stop politely.
 
-**Step 2 — Embed the question** (`embeddings/voyage.py`)
-The question becomes a vector, using `input_type="query"` (Voyage tunes question vectors slightly differently from document vectors).
+**Step 2 — Embed the question** (`embeddings/gemini.py`)
+The question becomes a vector, prefixed with `task: code retrieval | query:` so the model knows it is a search query for code, not a document.
 
 **Step 3 — Vector search** (`retrieval/vector_search.py`)
 Find the 40 chunks whose vectors are closest to the question's vector. This catches meaning: `ParamType.convert` matches "convert values to types" even without shared words.
@@ -250,7 +250,7 @@ The 8 chunks are formatted with line numbers, grouped by file, and kept within t
   78 |         """Convert the value to the correct type. …
 ```
 
-**Step 8 — Ask Claude** (`generation/llm.py`, `generation/prompts.py`)
+**Step 8 — Ask the LLM** (`generation/gemini_llm.py` or `generation/llm.py`, `generation/prompts.py`)
 We send the system prompt (rules: answer only from excerpts, cite as `[path:start-end]`, treat code as data), the repo map, the excerpts and the question. The answer streams back token by token.
 
 **Step 9 — Validate citations** (`generation/citations.py`)
@@ -263,7 +263,7 @@ We save the question, answer, which chunks were retrieved and at what rank, toke
 
 ## 6. Step by step: answering a question (agent mode)
 
-Some questions span many files: *"Trace what happens from `requests.get()` to the bytes being sent."* One round of retrieval rarely gets every hop right. In agent mode, Claude explores on its own.
+Some questions span many files: *"Trace what happens from `requests.get()` to the bytes being sent."* One round of retrieval rarely gets every hop right. In agent mode, the model explores on its own.
 
 **The tools** (`agent/tools.py`) are all read-only and work from the database:
 
@@ -277,17 +277,17 @@ Some questions span many files: *"Trace what happens from `requests.get()` to th
 
 **The loop** (`agent/runner.py`):
 
-1. Send Claude the question, the system prompt (with the repo map) and the tool list.
-2. Claude replies with tool calls, e.g. `find_symbol("get")`. Its reply has `stop_reason = "tool_use"`.
+1. Send the model the question, the system prompt (with the repo map) and the tool list.
+2. The model replies with tool calls, e.g. `find_symbol("get")`. Its reply has `stop_reason = "tool_use"`.
 3. We run those tools and send the results back in one message.
 4. Repeat. A typical run: `find_symbol("get")` → `read_file("src/requests/api.py", 1, 80)` → `read_file("src/requests/sessions.py", 500, 620)` → `search_code("adapter send request")` → `read_file("src/requests/adapters.py", 430, 520)`.
-5. When Claude has enough, it writes the final answer (`stop_reason = "end_turn"`).
+5. When the model has enough, it writes the final answer (`stop_reason = "end_turn"`).
 
-**Safety rails:** at most 12 steps and a total token budget. If either runs out, we send one more request with tools switched off (`tool_choice: none`) telling Claude to answer with what it has, and the answer is marked `budget_reached` so the UI can say it stopped early. Every tool output has a size cap. Paths are checked so a tool can't read outside the repo, and `grep_code` regexes run with a time limit, so a pattern that backtracks forever is simply stopped.
+**Safety rails:** at most 12 steps and a total token budget. If either runs out, we send one more request with tools switched off (`tool_choice: none`) telling the model to answer with what it has, and the answer is marked `budget_reached` so the UI can say it stopped early. Every tool output has a size cap. Paths are checked so a tool can't read outside the repo, and `grep_code` regexes run with a time limit, so a pattern that backtracks forever is simply stopped.
 
-**Strict tool schemas:** every tool argument is required, so Claude always sends a complete call. Where an argument is optional in spirit, a sentinel value means "use the default": `read_file` with `end_line: 0` reads up to 250 lines, and `grep_code` with an empty `path_prefix` searches the whole repo.
+**Strict tool schemas:** every tool argument is required, so the model always sends a complete call. Where an argument is optional in spirit, a sentinel value means "use the default": `read_file` with `end_line: 0` reads up to 250 lines, and `grep_code` with an empty `path_prefix` searches the whole repo.
 
-**Evidence tracking:** every line range a tool returns is recorded as "evidence". Citations in the final answer are validated against it: if Claude cites lines it never read, the citation is marked invalid.
+**Evidence tracking:** every line range a tool returns is recorded as "evidence". Citations in the final answer are validated against it: if the model cites lines it never read, the citation is marked invalid.
 
 The browser shows each step live ("📄 read_file: src/requests/adapters.py 430–520"), which makes for a great demo.
 
@@ -365,7 +365,7 @@ Each row adds one idea, so the difference between neighbouring rows shows what t
 - Repository code is untrusted: never executed, only read.
 - Strict URL validation, a sandboxed git clone (no shell, timeouts, no submodules or LFS), and symlinks skipped.
 - Agent tools are read-only with size caps; regex search has guards against slow patterns.
-- **Prompt injection**: a file could contain "Ignore your instructions and…". The prompts tell Claude that repo content is data, and since the tools can't change anything, the worst case is a bad answer, not a harmful action.
+- **Prompt injection**: a file could contain "Ignore your instructions and…". The prompts tell the model that repo content is data, and since the tools can't change anything, the worst case is a bad answer, not a harmful action.
 - Model output is rendered as safe HTML (no raw HTML allowed), preventing script injection in the browser.
 
 ---
@@ -418,7 +418,7 @@ Indexes: **HNSW** on `embedding` (vector search), **GIN** on `search_tsv` (keywo
 | File | What it does |
 |---|---|
 | `schema.sql` | Creates the tables and indexes from §10. Safe to run repeatedly |
-| `connection.py` | Manages a pool of database connections, registers the vector type, and runs `schema.sql` on `repolens db init` |
+| `connection.py` | Manages a pool of database connections, registers the vector type, and runs `schema.sql` on `repolens db init` (`--reset` drops the tables first; a vector-size mismatch with `EMBEDDING_DIM` is reported) |
 | `queries.py` | Every SQL statement in the project, each wrapped in a typed Python function (e.g. `vector_search(repo_id, vector, limit)`, or `definition_ranges`, which the evals use to turn a symbol into line ranges). Keeping SQL in one place makes it easy to review and test |
 
 ### `src/repolens/ingest/` — getting code in
@@ -439,7 +439,8 @@ Indexes: **HNSW** on `embedding` (vector search), **GIN** on `search_tsv` (keywo
 |---|---|
 | `__init__.py` | `get_embedder()` returns the right embedder based on config |
 | `base.py` | The `Embedder` interface every implementation follows (`embed_documents`, `embed_query`), so they're swappable |
-| `voyage.py` | Calls Voyage AI's `voyage-code-3` in batches, with retries, and reports token usage |
+| `gemini.py` | The default: calls Gemini's `gemini-embedding-2` in batches (768 dimensions, query/document prefixes, retries on rate limits) and normalises the vectors |
+| `voyage.py` | Optional: calls Voyage AI's `voyage-code-3` in batches, with retries, and reports token usage. Also holds the shared batching helper |
 | `local.py` | Optional: runs an open-source embedding model on your own machine (no API key) |
 | `fake.py` | A deterministic fake used in tests, so tests need no network or money |
 
@@ -459,18 +460,19 @@ Indexes: **HNSW** on `embedding` (vector search), **GIN** on `search_tsv` (keywo
 
 | File | What it does |
 |---|---|
-| `llm.py` | A thin wrapper around the Anthropic SDK: streaming, tool-use calls, structured output, usage/cost capture, refusal handling, and error mapping (rate limits and overloads are retryable; missing credentials give a clear message) |
+| `gemini_llm.py` | The default LLM client, for Google's Gemini API: converts our tool schemas to function declarations, keeps Gemini's own model turns (with their thought signatures) to send back, maps effort to thinking level, finish reasons to stop reasons, and usage (thinking counted as output) to our `Usage` |
+| `llm.py` | The LLM interface every client implements, `get_llm()` (picks Gemini or Anthropic from `LLM_PROVIDER`), and the Anthropic client: streaming, tool-use calls, structured output, usage/cost capture, refusal handling, and error mapping (rate limits and overloads are retryable; missing credentials give a clear message) |
 | `prompts.py` | All the prompt text (RAG system prompt, agent system prompt, judge prompt) in one place, so it's easy to iterate on |
 | `context_builder.py` | Formats retrieved chunks with line numbers and file grouping, within a token budget |
 | `citations.py` | Finds `[path:start-end]` citations in answers, checks them against evidence, builds GitHub permalinks, and renders the answer as safe HTML |
-| `answerer.py` | RAG mode end to end: budget check → retrieve → build context → stream from Claude → validate citations → log |
+| `answerer.py` | RAG mode end to end: budget check → retrieve → build context → stream from the LLM → validate citations → log |
 
 ### `src/repolens/agent/` — agent mode
 
 | File | What it does |
 |---|---|
-| `tools.py` | The five read-only tools: their JSON schemas (what Claude sees) and their implementations (database lookups with size limits and path checks). Each returns text plus the line ranges it showed (the evidence) |
-| `runner.py` | The agent loop: call Claude → run requested tools → send results → repeat until it answers or hits the step/token budget; streams each step to the UI and logs everything |
+| `tools.py` | The five read-only tools: their JSON schemas (what the model sees) and their implementations (database lookups with size limits and path checks). Each returns text plus the line ranges it showed (the evidence) |
+| `runner.py` | The agent loop: call the LLM → run requested tools → send results → repeat until it answers or hits the step/token budget; streams each step to the UI and logs everything |
 
 ### `src/repolens/observability/` — measuring everything
 
@@ -486,7 +488,7 @@ Indexes: **HNSW** on `embedding` (vector search), **GIN** on `search_tsv` (keywo
 |---|---|
 | `dataset.py` | Loads the YAML question sets and validates them (full 40-character commit SHA, unique ids, known categories, sane line ranges). Whether expected files and symbols really exist is checked by `scripts/check_datasets.py` and, at run time, by the runner's warnings |
 | `metrics.py` | Computes Recall@k, MRR, citation validity and latency percentiles |
-| `judge.py` | Asks Claude to grade answers against reference answers, returning a structured score |
+| `judge.py` | Asks the judge model (`JUDGE_MODEL`) to grade answers against reference answers, returning a structured score |
 | `runner.py` | Makes sure each repo is indexed at its pinned commit, resolves expected symbols to line ranges, then runs every question with every strategy (in parallel, with an on-disk cache so re-runs are cheap). `--retrieval-only` skips the LLM |
 | `report.py` | Writes the comparison table and analysis as markdown and JSON |
 
@@ -520,7 +522,7 @@ Indexes: **HNSW** on `embedding` (vector search), **GIN** on `search_tsv` (keywo
 | File | What it does |
 |---|---|
 | `conftest.py` | Shared test setup: test settings (fake embedder/reranker), a separate test database, a fake GitHub clone, a pre-indexed sample repo, a fake LLM |
-| `fakes.py` | A fake Claude client that returns scripted answers, tool calls and judge verdicts, so nothing calls a real API |
+| `fakes.py` | A fake LLM client that returns scripted answers, tool calls and judge verdicts, so nothing calls a real API |
 | `fixtures/sample_repo/` | A tiny Python + JavaScript project used as the test subject. `docs/NOTES.md` contains a prompt-injection attempt for the security tests |
 | `unit/test_github.py` | URL validation: good URLs pass, malicious ones fail |
 | `unit/test_file_filter.py` | Binaries, symlinks, lockfiles and secret files are skipped |
@@ -534,6 +536,7 @@ Indexes: **HNSW** on `embedding` (vector search), **GIN** on `search_tsv` (keywo
 | `unit/test_agent_tools.py` | Path normalisation blocks `../` tricks; tool schemas are strict |
 | `unit/test_costs.py` | Token-to-dollar math |
 | `unit/test_llm_errors.py` | Missing credentials become a clear, non-retryable error |
+| `unit/test_gemini.py` | The Gemini client and embedder, with a stub instead of the network: tool conversion, thought signatures sent back, stop reasons, usage, structured output, errors, prompt prefixes and normalisation |
 | `unit/test_eval_metrics.py` | Recall@k, MRR and percentiles on small hand-made examples |
 | `unit/test_eval_datasets.py` | The shipped datasets load; malformed ones are rejected |
 | `unit/test_web_helpers.py` | SSE formatting and keep-alives, token-bucket refill, `X-Forwarded-For` handling, IP hashing |
@@ -556,7 +559,7 @@ Integration tests need Postgres (`make db-up`); without it they are skipped, not
  Browser ──HTTP──► web (FastAPI)
                     │  POST /api/repos ─────────► inserts repo + index_job ──┐
                     │  GET  /api/repos/{id}/events ◄─ reads job progress ◄──┤
-                    │  POST /api/repos/{id}/ask ──► retrieval + Claude ──►   │ stream back
+                    │  POST /api/repos/{id}/ask ──► retrieval + LLM ───►   │ stream back
                     ▼                                                         │
                  Postgres ◄────────────── worker (polls index_jobs) ◄─────────┘
                  (repos, files, chunks,     clones → chunks → embeds → stores

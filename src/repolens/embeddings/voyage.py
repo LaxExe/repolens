@@ -17,13 +17,17 @@ MAX_TEXTS_PER_BATCH = 128
 MAX_TOKENS_PER_BATCH = 80_000  # under the API's per-request limit, with headroom
 
 
-def batches(texts: Sequence[str]) -> Iterator[list[str]]:
+def batches(
+    texts: Sequence[str],
+    max_texts: int = MAX_TEXTS_PER_BATCH,
+    max_tokens: int = MAX_TOKENS_PER_BATCH,
+) -> Iterator[list[str]]:
     """Group texts so each request stays under both the count and token limits."""
     batch: list[str] = []
     tokens = 0
     for text in texts:
         t = estimate_tokens(text)
-        if batch and (len(batch) >= MAX_TEXTS_PER_BATCH or tokens + t > MAX_TOKENS_PER_BATCH):
+        if batch and (len(batch) >= max_texts or tokens + t > max_tokens):
             yield batch
             batch, tokens = [], 0
         batch.append(text)

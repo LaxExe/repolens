@@ -63,12 +63,36 @@ def schema_sql(embedding_dim: int | None = None) -> str:
     return SCHEMA_PATH.read_text().replace("{EMBEDDING_DIM}", str(int(dim)))
 
 
-def init_db(database_url: str | None = None) -> None:
+TABLES = "query_logs, index_jobs, chunks, files, repos"
+
+
+class SchemaMismatch(RuntimeError):
+    """The stored vectors have a different size than EMBEDDING_DIM."""
+
+
+def init_db(database_url: str | None = None, reset: bool = False) -> None:
     """Create the extension, tables and indexes. Idempotent.
+
+    `reset=True` drops every RepoLens table first (all indexed data is lost). That is needed
+    after changing EMBEDDING_DIM, because the vector column's size is fixed when the table
+    is created. Without it, a size mismatch is reported instead of failing later.
 
     Uses its own plain connection because the pool's per-connection setup needs the
     `vector` extension to already exist.
     """
     url = database_url or get_settings().database_url
     with psycopg.connect(url, autocommit=True) as conn:
+        if reset:
+            conn.execute(f"DROP TABLE IF EXISTS {TABLES} CASCADE")  # type: ignore[arg-type]
         conn.execute(schema_sql())  # type: ignore[arg-type]
+        row = conn.execute(
+            "SELECT atttypmod FROM pg_attribute "
+            "WHERE attrelid = 'chunks'::regclass AND attname = 'embedding'"
+        ).fetchone()
+    want = get_settings().embedding_dim
+    if row and row[0] > 0 and row[0] != want:
+        raise SchemaMismatch(
+            f"The database stores {row[0]}-dimension vectors but EMBEDDING_DIM is {want}. "
+            "Run `repolens db init --reset` to recreate the tables (indexed repos are "
+            "deleted and must be indexed again)."
+        )

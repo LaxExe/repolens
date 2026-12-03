@@ -28,8 +28,10 @@ os.environ.update(
         "DATABASE_URL": TEST_DB_URL,
         "EMBEDDING_PROVIDER": "fake",
         "RERANK_PROVIDER": "fake",
+        "DEFAULT_STRATEGY": "hybrid_rerank",
         "EMBEDDING_DIM": "64",
         "ANTHROPIC_API_KEY": "",
+        "GEMINI_API_KEY": "",
         "VOYAGE_API_KEY": "",
         "GITHUB_TOKEN": "",
     }

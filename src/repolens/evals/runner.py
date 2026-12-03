@@ -91,7 +91,7 @@ def config_snapshot(retrieval_only: bool, judge_answers: bool) -> dict[str, Any]
         "effort_rag": s.llm_effort_rag,
         "effort_agent": s.llm_effort_agent,
         "embedding_model": s.embedding_model
-        if s.embedding_provider == "voyage"
+        if s.embedding_provider in ("voyage", "gemini")
         else s.embedding_provider,
         "rerank_model": s.rerank_model if s.rerank_provider == "voyage" else s.rerank_provider,
         "candidates_per_retriever": s.candidates_per_retriever,

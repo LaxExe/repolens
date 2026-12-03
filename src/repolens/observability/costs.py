@@ -4,6 +4,7 @@ Prices are USD per million tokens. They change: check the providers' pricing pag
 update PRICES_CHECKED when you do.
   - Anthropic: https://docs.claude.com/en/docs/about-claude/pricing
   - Voyage AI: https://docs.voyageai.com/docs/pricing
+  - Google Gemini: https://ai.google.dev/gemini-api/docs/pricing
 
 Checked 2026-12-02:
   - Claude Opus 5.5 $4 / $20, cache read $0.20; Opus 5 $5 / $25; Sonnet 5.5 $2 / $10, cache
@@ -13,6 +14,11 @@ Checked 2026-12-02:
     voyage-code-3 $0.18 per million from third-party listings; the official table did not
     show it when checked. Voyage gives each account free tokens (200M for voyage-code-3),
     which these estimates ignore, so real bills start lower.
+  - Gemini (paid tier, standard): gemini-3.1-flash-lite $0.25 / $1.50, cache read $0.025;
+    gemini-3.5-flash-lite $0.30 / $2.50, cache read $0.03; gemini-2.5-flash-lite $0.10 /
+    $0.40. gemini-embedding-2 $0.20 and gemini-embedding-001 $0.15 per million input
+    tokens. The free tier costs nothing (within its rate limits); these estimates assume
+    paid usage. Gemini's implicit caching has no write charge.
 """
 
 from __future__ import annotations
@@ -41,10 +47,16 @@ LLM_PRICES: dict[str, LLMPrice] = {
     "claude-opus-5": _llm(5.00, 25.00, 0.50),
     "claude-sonnet-5-5": _llm(2.00, 10.00, 0.10),
     "claude-haiku-5-5": _llm(0.10, 0.50, 0.01),
+    # Gemini: thinking tokens are billed as output; implicit caching has no write charge.
+    "gemini-3.1-flash-lite": LLMPrice(0.25, 1.50, 0.025, 0.25),
+    "gemini-3.5-flash-lite": LLMPrice(0.30, 2.50, 0.03, 0.30),
+    "gemini-2.5-flash-lite": LLMPrice(0.10, 0.40, 0.01, 0.10),
 }
 
 EMBEDDING_PRICES: dict[str, float] = {
     "voyage-code-3": 0.18,
+    "gemini-embedding-2": 0.20,
+    "gemini-embedding-001": 0.15,
     "fake": 0.0,
 }
 
