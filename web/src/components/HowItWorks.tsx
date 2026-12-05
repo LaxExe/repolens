@@ -1,279 +1,125 @@
-import { Check, AlertTriangle } from "lucide-react";
+"use client";
 
-const PIPELINE_STEPS = [
+import { useState } from "react";
+import Link from "next/link";
+import { ChevronDown } from "lucide-react";
+import { PipelineDiagram } from "./PipelineDiagram";
+
+const PARTS = [
   {
-    step: "01",
-    title: "Index at a fixed commit",
-    summary:
-      "Shallow-clones one pinned commit SHA, drops lockfiles, binaries, vendor folders, and secrets, then parses source files with tree-sitter into one chunk per function, class, or method.",
-    detail:
-      "Each chunk gets a contextual header naming the repo, path, symbol, and signature before embedding. A compact repo map is generated once and stored alongside the full file text in PostgreSQL.",
+    id: "indexing",
+    mode: "indexing" as const,
+    initialStep: 2,
+    defaultOpen: true,
+    heading: "1. Indexing",
+    subtitle: "Commit-pinned clone → filter → tree-sitter AST → PostgreSQL + pgvector",
+    description:
+      "Paste a public GitHub URL and a background worker shallow-clones that single commit SHA. Lockfiles, binaries, and likely secrets are filtered out, tree-sitter splits source code into whole functions and classes with contextual headers, and everything is stored atomically in PostgreSQL alongside pgvector embeddings and a full-text index.",
   },
   {
-    step: "02",
-    title: "Search by meaning and by exact name",
-    summary:
-      "Every question runs two searches in parallel: pgvector HNSW cosine search for concepts, and PostgreSQL full-text search with code-identifier splitting for exact symbols.",
-    detail:
-      "Reciprocal Rank Fusion merges the two ranked lists by position using 1 / (60 + rank), so a chunk ranked well by both rises to the top without normalizing incompatible scores. An optional cross-encoder reranks the top 40.",
+    id: "rag-query",
+    mode: "rag" as const,
+    initialStep: 2,
+    defaultOpen: false,
+    heading: "2. RAG query",
+    subtitle: "Vector + identifier keyword search → RRF merge → cited stream",
+    description:
+      "Fast single-call answering for locate and explain questions. Your question runs through semantic vector search and identifier-aware keyword search in parallel, Reciprocal Rank Fusion merges both rankings into the top 8 chunks, and the model streams an answer whose [path:start-end] citations are checked in code against the exact lines shown.",
   },
   {
-    step: "03",
-    title: "Answer only from retrieved code",
-    summary:
-      "The top 8 chunks are formatted with explicit line numbers and paired with the repo map. Gemini 3.1 Flash Lite (or Claude) streams an answer that must cite every factual claim.",
-    detail:
-      "Repository content is wrapped in data tags and treated as untrusted input—never as instructions—so prompt injections inside files cannot hijack the model.",
-  },
-  {
-    step: "04",
-    title: "Verify every citation in code",
-    summary:
-      "After generation, every [path:start-end] reference is parsed and verified against the file line counts and the exact line ranges the model was actually shown.",
-    detail:
-      "Valid citations become GitHub permalinks pinned to the indexed commit SHA. Any citation to an unseen line or invented file is flagged as unverified.",
+    id: "agent-loop",
+    mode: "agent" as const,
+    initialStep: 2,
+    defaultOpen: false,
+    heading: "3. Agent loop",
+    subtitle: "5 read-only Postgres tools (≤12 steps) → evidence log → citation check",
+    description:
+      "For questions that trace behavior across several files, the model drives a budgeted loop (up to 12 steps) over five read-only PostgreSQL tools: search_code, find_symbol, read_file, grep_code, and list_directory. Every returned line range is recorded as evidence so citations to unread lines are caught and flagged.",
   },
 ];
 
 export function HowItWorks() {
+  const [openMap, setOpenMap] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(PARTS.map((p) => [p.id, p.defaultOpen]))
+  );
+
+  function toggle(id: string) {
+    setOpenMap((prev) => ({ ...prev, [id]: !prev[id] }));
+  }
+
   return (
     <section
       id="how-it-works"
-      className="scroll-mt-20 border-t py-16 sm:py-20"
+      className="scroll-mt-16 border-t py-14"
       style={{ borderColor: "var(--border)" }}
     >
-      <div className="max-w-2xl">
-        <p
-          className="font-mono text-[12px] uppercase tracking-wider"
-          style={{ color: "var(--accent)" }}
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-[20px] font-semibold tracking-[-0.02em]">How it works</h2>
+        <Link
+          href="/guide"
+          className="text-[13px] text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-4 transition-colors hover:text-[var(--accent)] hover:decoration-[var(--accent)]"
         >
-          How it works
-        </p>
-        <h2 className="mt-2 text-[26px] font-semibold tracking-[-0.025em] sm:text-[30px]">
-          Grounded in the repository at a single commit—not model memory.
-        </h2>
-        <p
-          className="mt-3 text-[15px] leading-[1.65]"
-          style={{ color: "var(--text-secondary)" }}
-        >
-          General chatbots answer questions about popular libraries from stale training data and
-          cannot show their work. RepoLens reads the actual files at one commit SHA, retrieves the
-          narrowest code units, and checks every citation in code.
-        </p>
+          Full technical guide &rarr;
+        </Link>
       </div>
 
-      {/* Architecture schematic */}
-      <div
-        className="mt-8 overflow-x-auto rounded-xl border p-4 sm:p-6"
-        style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}
-      >
-        <div className="min-w-[640px] space-y-4 font-mono text-[12px]">
-          <div>
+      <div className="mt-6 space-y-3">
+        {PARTS.map((part) => {
+          const isOpen = Boolean(openMap[part.id]);
+          return (
             <div
-              className="mb-2 text-[11px] uppercase tracking-wider"
-              style={{ color: "var(--text-muted)" }}
+              key={part.id}
+              id={part.id}
+              className="scroll-mt-16 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-raised)]"
             >
-              Indexing pipeline (background worker)
-            </div>
-            <div className="flex items-center gap-2">
-              {[
-                "GitHub URL",
-                "Pin commit SHA",
-                "Filter secrets & noise",
-                "tree-sitter AST chunks",
-                "Embed (768d)",
-                "Postgres + pgvector + GIN",
-              ].map((node, i, arr) => (
-                <div key={node} className="flex items-center gap-2">
-                  <span
-                    className="whitespace-nowrap rounded-md border px-2.5 py-1.5"
-                    style={{
-                      borderColor:
-                        i === arr.length - 1 ? "var(--accent-border)" : "var(--border)",
-                      backgroundColor:
-                        i === arr.length - 1 ? "var(--accent-soft)" : "var(--bg)",
-                      color: i === arr.length - 1 ? "var(--accent)" : "var(--text)",
-                    }}
-                  >
-                    {node}
-                  </span>
-                  {i < arr.length - 1 && (
-                    <span style={{ color: "var(--text-muted)" }}>&rarr;</span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div
-            className="border-t pt-4"
-            style={{ borderColor: "var(--border)" }}
-          >
-            <div
-              className="mb-2 text-[11px] uppercase tracking-wider"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Query pipeline (RAG mode)
-            </div>
-            <div className="flex items-center gap-2">
-              {[
-                "Question",
-                "Vector (top 40) + Keyword (top 40)",
-                "RRF merge",
-                "Optional rerank",
-                "Top 8 + repo map → LLM",
-                "Validate [path:lines]",
-              ].map((node, i, arr) => (
-                <div key={node} className="flex items-center gap-2">
-                  <span
-                    className="whitespace-nowrap rounded-md border px-2.5 py-1.5"
-                    style={{
-                      borderColor:
-                        i === arr.length - 1 ? "var(--verified-border)" : "var(--border)",
-                      backgroundColor:
-                        i === arr.length - 1 ? "var(--verified-soft)" : "var(--bg)",
-                      color: i === arr.length - 1 ? "var(--verified)" : "var(--text)",
-                    }}
-                  >
-                    {node}
-                  </span>
-                  {i < arr.length - 1 && (
-                    <span style={{ color: "var(--text-muted)" }}>&rarr;</span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 4 clear steps */}
-      <div className="mt-10 grid gap-6 md:grid-cols-2">
-        {PIPELINE_STEPS.map((item) => (
-          <div
-            key={item.step}
-            className="rounded-xl border p-5"
-            style={{
-              borderColor: "var(--border)",
-              backgroundColor: "var(--surface-raised)",
-            }}
-          >
-            <div
-              className="font-mono text-[12px]"
-              style={{ color: "var(--accent)" }}
-            >
-              {item.step}
-            </div>
-            <h3 className="mt-1.5 text-[16px] font-semibold tracking-tight">
-              {item.title}
-            </h3>
-            <p
-              className="mt-2 text-[14px] leading-[1.6]"
-              style={{ color: "var(--text)" }}
-            >
-              {item.summary}
-            </p>
-            <p
-              className="mt-2 text-[13px] leading-[1.6]"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              {item.detail}
-            </p>
-          </div>
-        ))}
-      </div>
-
-      {/* Concrete technical details: Tokenizer & Citation verification */}
-      <div className="mt-6 grid gap-6 md:grid-cols-2">
-        <div
-          className="rounded-xl border p-5"
-          style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}
-        >
-          <div className="text-[13px] font-semibold">
-            Why code-aware tokenization matters
-          </div>
-          <p
-            className="mt-1.5 text-[13px] leading-relaxed"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            Standard full-text search treats <code>getUserById</code> as one opaque word.
-            RepoLens emits both the joined identifier and its split parts, with 3× weight on file
-            paths, symbol names, and signatures.
-          </p>
-          <div
-            className="mt-3 rounded-lg border p-3 font-mono text-[12px] leading-[1.6]"
-            style={{ borderColor: "var(--border)", backgroundColor: "var(--bg)" }}
-          >
-            <div>
-              <span style={{ color: "var(--text-muted)" }}>input: </span>
-              <code>getUserById</code>
-            </div>
-            <div>
-              <span style={{ color: "var(--text-muted)" }}>index: </span>
-              <span style={{ color: "var(--accent)" }}>
-                getuserbyid · get · user · by · id
-              </span>
-            </div>
-            <div className="mt-1.5">
-              <span style={{ color: "var(--text-muted)" }}>fusion: </span>
-              <code>score = &Sigma; 1 / (60 + rank)</code>
-            </div>
-          </div>
-        </div>
-
-        <div
-          className="rounded-xl border p-5"
-          style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}
-        >
-          <div className="text-[13px] font-semibold">
-            Citations are checked, never trusted blindly
-          </div>
-          <p
-            className="mt-1.5 text-[13px] leading-relaxed"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            Every bracketed reference is checked against the lines the model actually received.
-            Valid ranges link to the pinned commit; hallucinations are flagged in the UI.
-          </p>
-          <div
-            className="mt-3 space-y-2 rounded-lg border p-3 text-[12.5px]"
-            style={{ borderColor: "var(--border)", backgroundColor: "var(--bg)" }}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span
-                className="inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11.5px]"
-                style={{
-                  backgroundColor: "var(--accent-soft)",
-                  borderColor: "var(--accent-border)",
-                  color: "var(--accent)",
-                }}
+              <button
+                type="button"
+                aria-expanded={isOpen}
+                onClick={() => toggle(part.id)}
+                className="group flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left transition-colors hover:bg-[var(--surface)]"
               >
-                <Check className="h-3 w-3" style={{ color: "var(--verified)" }} />
-                src/repolens/retrieval/fusion.py:22-33
-              </span>
-              <span className="font-mono text-[11px]" style={{ color: "var(--verified)" }}>
-                overlaps evidence &rarr; GitHub permalink
-              </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                    <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text)] transition-colors group-hover:text-[var(--accent)]">
+                      {part.heading}
+                    </h3>
+                    {!isOpen && (
+                      <span className="truncate font-mono text-[12px] text-[var(--text-muted)]">
+                        {part.subtitle}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform duration-150 group-hover:text-[var(--text)] ${
+                    isOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+
+              {isOpen && (
+                <div className="space-y-4 border-t border-[var(--border)] p-4">
+                  <p className="text-[14px] leading-[1.65] text-[var(--text-secondary)]">
+                    {part.description}
+                  </p>
+                  <PipelineDiagram mode={part.mode} initialStep={part.initialStep} />
+                </div>
+              )}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span
-                className="inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11.5px] line-through decoration-dotted"
-                style={{
-                  backgroundColor: "var(--warn-soft)",
-                  borderColor: "var(--warn-border)",
-                  color: "var(--warn)",
-                }}
-              >
-                <AlertTriangle className="h-3 w-3" />
-                src/repolens/auth.py:12-40
-              </span>
-              <span className="font-mono text-[11px]" style={{ color: "var(--warn)" }}>
-                not_in_evidence &rarr; flagged
-              </span>
-            </div>
-          </div>
-        </div>
+          );
+        })}
       </div>
+
+      <p className="mt-8 text-[13.5px] leading-[1.6] text-[var(--text-secondary)]">
+        Includes a 100-question eval suite across Flask, FastAPI, Requests, Click, and Express
+        comparing five retrieval strategies (<code>repolens eval</code>).{" "}
+        <Link
+          href="/guide"
+          className="text-[var(--text)] underline decoration-[var(--border-strong)] underline-offset-4 transition-colors hover:text-[var(--accent)] hover:decoration-[var(--accent)]"
+        >
+          Read the full technical guide &rarr;
+        </Link>
+      </p>
     </section>
   );
 }

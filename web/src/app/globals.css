@@ -104,3 +104,21 @@ pre,
   background-color: var(--accent-soft);
   color: var(--accent);
 }
+
+@keyframes flow-dash {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+.flow-edge-active {
+  stroke-dasharray: 5 7;
+  animation: flow-dash 0.75s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-edge-active {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}
